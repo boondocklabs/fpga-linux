@@ -1,0 +1,210 @@
+#!/usr/bin/python3
+"""Full FPGA bitstream loading through FPGA region and configfs overlay APIs."""
+import argparse, fcntl, hashlib, json, os, subprocess, sys, tempfile
+from pathlib import Path
+
+CONFIG = Path("/sys/kernel/config")
+OVERLAYS = CONFIG / "device-tree/overlays"
+ITEM = OVERLAYS / "de10-fpga"
+RUN = Path("/run/fpga-load")
+FIRMWARE = Path("/lib/firmware/fpga-load")
+BOOT_DTB = Path("/boot/firmware/socfpga_cyclone5_de10_nano.dtb")
+REGION = "/soc/base_fpga_region"
+BRIDGES = ("/soc/fpga_bridge@ff400000", "/soc/fpga_bridge@ff500000", "/soc/fpga-bridge@ff600000")
+MAX_BITSTREAM = 64 * 1024 * 1024
+
+class LoadError(Exception):
+    pass
+
+def command(*args):
+    result = subprocess.run([str(x) for x in args], capture_output=True, text=True)
+    if result.returncode:
+        raise LoadError(result.stderr.strip() or result.stdout.strip() or f"{args[0]} failed")
+    return result.stdout.strip()
+
+def getprop(tree, node, prop, kind="s"):
+    return command("fdtget", "-t", kind, tree, node, prop)
+
+def properties(tree, node):
+    return command("fdtget", "-p", tree, node).splitlines()
+
+def read_rbf(path):
+    if path.suffix.lower() != ".rbf":
+        raise LoadError("Expected a full, unencrypted Cyclone V .rbf file.")
+    with path.open("rb") as stream:
+        data = stream.read(MAX_BITSTREAM + 1)
+    if not data or len(data) > MAX_BITSTREAM:
+        raise LoadError("RBF must be nonempty and no larger than 64 MiB.")
+    return data
+
+def read_zynq_bin(path):
+    if path.suffix.lower() != ".bin":
+        raise LoadError("Expected a Zynq PCAP .bin file produced by bootgen.")
+    with path.open("rb") as stream:
+        data = stream.read(MAX_BITSTREAM + 1)
+    if not data or len(data) > MAX_BITSTREAM or len(data) % 4:
+        raise LoadError("The Zynq bitstream must be word-aligned and no larger than 64 MiB.")
+    if b"\x66\x55\x99\xaa" not in data[:4096]:
+        raise LoadError("Missing Zynq PCAP sync word; convert the Vivado .bit with bootgen.")
+    return data
+
+def prepare_overlay(base, supplied, firmware_name, destination, *, zynq=False):
+    handles = []
+    if zynq:
+        if "adapteva,parallella" not in getprop(base, "/", "compatible").split():
+            raise LoadError("Expected an Adapteva Parallella device tree.")
+        region = "/fpga-region"
+        getprop(base, region, "fpga-mgr", "x")
+    else:
+        if getprop(base, "/", "model") != "Terasic DE10-Nano":
+            raise LoadError("Base device tree is not a Terasic DE10-Nano.")
+        region = REGION
+        for node in BRIDGES:
+            if getprop(base, node, "status") != "okay":
+                raise LoadError(f"Bridge is not registered for runtime control: {node}")
+            handles.append(getprop(base, node, "phandle", "x"))
+    if getprop(base, region, "compatible") != "fpga-region":
+        raise LoadError("FPGA region is missing.")
+    if supplied:
+        destination.write_bytes(supplied.read_bytes())
+        nodes = command("fdtget", "-l", destination, "/").splitlines()
+        fragments = [n for n in nodes if n not in ("__symbols__", "__fixups__", "__local_fixups__")]
+        if fragments != ["fragment@0"]:
+            raise LoadError("Overlay must contain exactly one fragment@0 targeting the FPGA region.")
+        if getprop(destination, "/fragment@0", "target-path") != region:
+            raise LoadError(f"Overlay must target-path {region}.")
+        if "fpga-bridges" in properties(destination, "/fragment@0/__overlay__"):
+            raise LoadError("Omit fpga-bridges from the overlay.")
+        if "target" in properties(destination, "/fragment@0"):
+            raise LoadError("Use target-path, not target, for fragment@0.")
+    else:
+        source = destination.with_suffix(".dts")
+        source.write_text('/dts-v1/;\n/plugin/;\n/ { fragment@0 { target-path = "'
+                          + region + '"; __overlay__ { }; }; };\n')
+        command("dtc", "-@", "-I", "dts", "-O", "dtb", "-o", destination, source)
+    node = "/fragment@0/__overlay__"
+    unsupported = {"partial-fpga-config", "external-fpga-config", "encrypted-fpga-config"}
+    if unsupported & set(properties(destination, node)):
+        raise LoadError("Only full, unencrypted reconfiguration is supported.")
+    command("fdtput", "-t", "s", destination, node, "firmware-name", firmware_name)
+    if handles:
+        command("fdtput", "-t", "x", destination, node, "fpga-bridges", *handles)
+    command("fdtoverlay", "-i", base, "-o", destination.with_suffix(".merged.dtb"), destination)
+
+def ensure_backend():
+    command("modprobe", "dtbocfg")
+    if not os.path.ismount(CONFIG):
+        command("mount", "-t", "configfs", "configfs", CONFIG)
+    if not OVERLAYS.is_dir():
+        raise LoadError("dtbocfg did not create the configfs interface.")
+
+def require_exclusive():
+    others = [p.name for p in OVERLAYS.iterdir() if p.name != ITEM.name]
+    if others:
+        raise LoadError("Remove unmanaged overlays first: " + ", ".join(sorted(others)))
+
+def deactivate():
+    if not ITEM.exists():
+        return
+    (ITEM / "status").write_text("0\n")
+    if (ITEM / "status").read_text().strip() != "0":
+        raise LoadError("Kernel refused overlay removal; preserving the configfs item.")
+    ITEM.rmdir()
+
+def activate(blob):
+    ITEM.mkdir()
+    (ITEM / "dtbo").write_bytes(blob)
+    # Configfs commits binary attributes on close and may not return errors.
+    if (ITEM / "dtbo").read_bytes() != blob:
+        raise LoadError("Kernel did not retain the complete overlay blob.")
+    (ITEM / "status").write_text("1\n")
+    if (ITEM / "status").read_text().strip() != "1":
+        raise LoadError("Kernel did not activate the overlay; check dmesg.")
+
+def status():
+    active = ITEM.exists() and (ITEM / "status").read_text().strip() == "1"
+    print("Managed overlay:", "active" if active else "inactive")
+    state = RUN / "active.json"
+    if active and state.exists():
+        print(state.read_text().strip())
+    for mgr in sorted(Path("/sys/class/fpga_manager").glob("fpga*")):
+        print(mgr.name, (mgr / "name").read_text().strip(), (mgr / "state").read_text().strip())
+
+def main(argv=None):
+    zynq = Path(sys.argv[0]).name == "parallella-fpga-load"
+    board, suffix = ("Parallella", ".bin") if zynq else ("DE10-Nano", ".rbf")
+    boot_dtb = BOOT_DTB.with_name("devicetree.dtb") if zynq else BOOT_DTB
+    read_bitstream = read_zynq_bin if zynq else read_rbf
+    p = argparse.ArgumentParser(description=f"Load full {board} FPGA bitstreams at runtime. Stop FPGA users/DMA first.")
+    p.add_argument("bitstream", nargs="?", type=Path)
+    p.add_argument("--overlay", type=Path, help="optional DTBO describing matching FPGA peripherals")
+    actions = p.add_mutually_exclusive_group()
+    actions.add_argument("--status", action="store_true")
+    actions.add_argument("--unload", action="store_true", help="remove managed devices and retain the FPGA configuration")
+    p.add_argument("--dry-run", action="store_true", help="validate without hardware changes")
+    p.add_argument("--base-dtb", type=Path, help="base DTB for --dry-run")
+    a = p.parse_args(argv)
+    if a.status or a.unload:
+        if a.bitstream or a.overlay or a.dry_run or a.base_dtb:
+            raise LoadError("--status/--unload cannot be combined with loading options.")
+    elif not a.bitstream:
+        raise LoadError(f"Supply a {suffix}, --status, or --unload.")
+    if a.base_dtb and not a.dry_run:
+        raise LoadError("--base-dtb is only valid with --dry-run.")
+    if not a.dry_run and os.geteuid() != 0:
+        raise LoadError("Run with sudo.")
+    if a.status:
+        status()
+        return
+    data = None if a.unload else read_bitstream(a.bitstream)
+    digest = None if data is None else hashlib.sha256(data).hexdigest()
+    with tempfile.TemporaryDirectory(prefix="fpga-load-") as temporary:
+        work = Path(temporary)
+        prepared = work / "design.dtbo"
+        if data is not None and a.dry_run:
+            prepare_overlay(a.base_dtb or boot_dtb, a.overlay, f"fpga-load/{digest}{suffix}", prepared, zynq=zynq)
+        if a.dry_run:
+            print(f"Input/overlay checks passed ({len(data)} bytes, SHA-256 {digest}); no programming performed.")
+            return
+        RUN.mkdir(mode=0o700, exist_ok=True)
+        with (RUN / "lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            ensure_backend()
+            require_exclusive()
+            if a.unload:
+                deactivate()
+                (RUN / "active.json").unlink(missing_ok=True)
+                isolation = "" if zynq else " and bridges isolated"
+                print(f"Managed devices removed{isolation}; FPGA configuration remains.")
+                return
+            # Capture and validate the live tree under the same lock as replacement.
+            base = work / "live.dtb"
+            command("dtc", "-I", "fs", "-O", "dtb", "-o", base, "/sys/firmware/devicetree/base")
+            prepare_overlay(base, a.overlay, f"fpga-load/{digest}{suffix}", prepared, zynq=zynq)
+            FIRMWARE.mkdir(parents=True, exist_ok=True)
+            target = FIRMWARE / f"{digest}{suffix}"
+            staged = FIRMWARE / f".{digest}.tmp"
+            staged.write_bytes(data)
+            staged.chmod(0o644)
+            staged.replace(target)
+            deactivate()
+            (RUN / "active.json").unlink(missing_ok=True)
+            try:
+                activate(prepared.read_bytes())
+            except (OSError, LoadError) as error:
+                try:
+                    deactivate()
+                except (OSError, LoadError) as cleanup_error:
+                    raise LoadError(f"Programming failed: {error}; cleanup failed: {cleanup_error}. Reboot before retrying.") from error
+                raise LoadError(f"Programming failed: {error}. Previous design was removed; check dmesg before retrying.") from error
+            (RUN / "active.json").write_text(json.dumps({
+                "bitstream": str(a.bitstream.resolve()), "sha256": digest,
+                "firmware": str(target), "overlay": str(a.overlay.resolve()) if a.overlay else None}, indent=2) + "\n")
+            print(f"FPGA programmed successfully; managed overlay active ({digest}).")
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (LoadError, OSError) as error:
+        print(f"fpga-load: {error}", file=sys.stderr)
+        sys.exit(1)

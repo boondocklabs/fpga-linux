@@ -1,0 +1,45 @@
+#!/bin/sh
+# Keep the FAT boot partition in sync with Debian kernel upgrades.
+set -eu
+version=${1:-$(find /lib/modules -mindepth 1 -maxdepth 1 -printf '%f\n' | sort -V | tail -1)}
+boot=/boot/firmware
+{
+    IFS= read -r dtb_source
+    IFS= read -r dt_model
+    IFS= read -r dt_compatible
+    IFS= read -r dt_remove_node
+    IFS= read -r dt_remove_symbol
+} < /etc/fpga-boot-dtb
+test -f "/boot/vmlinuz-$version"
+test -f "/boot/initrd.img-$version"
+dtb=$(find "/usr/lib/linux-image-$version" -name "$dtb_source" -print -quit)
+test -n "$dtb"
+mkdir -p "$boot"
+cp "/boot/vmlinuz-$version" "$boot/zImage.new"
+cp "/boot/initrd.img-$version" "$boot/initrd.img.new"
+cp "$dtb" "$boot/socfpga_cyclone5_de10_nano.dtb.new"
+tree="$boot/socfpga_cyclone5_de10_nano.dtb.new"
+if [ -n "$dt_remove_node" ] && fdtget -p "$tree" "$dt_remove_node" >/dev/null 2>&1; then
+    fdtput -r "$tree" "$dt_remove_node"
+fi
+if [ -n "$dt_remove_symbol" ] && fdtget "$tree" /__symbols__ "$dt_remove_symbol" >/dev/null 2>&1; then
+    fdtput -d "$tree" /__symbols__ "$dt_remove_symbol"
+fi
+if [ -n "$dt_remove_node" ]; then
+    fdtput -t s "$tree" / model "$dt_model"
+    fdtput -t s "$tree" / compatible $dt_compatible
+fi
+# Register runtime bridge drivers, but isolate hardware until programming.
+for node in /soc/fpga_bridge@ff400000 /soc/fpga_bridge@ff500000 /soc/fpga-bridge@ff600000; do
+    fdtput -t s "$tree" "$node" status okay
+    fdtput -t x "$tree" "$node" bridge-enable 0
+done
+overlay=/usr/local/share/litex/litex-hps.dtbo
+if [ -f "$overlay" ]; then
+    /usr/local/libexec/f2s256-dtb "$tree" "$overlay" "$boot/socfpga_f2s256.dtb.new" "$dt_model" "$dt_compatible"
+    mv "$boot/socfpga_f2s256.dtb.new" "$boot/socfpga_f2s256.dtb"
+fi
+mv "$boot/zImage.new" "$boot/zImage"
+mv "$boot/initrd.img.new" "$boot/initrd.img"
+mv "$tree" "$boot/socfpga_cyclone5_de10_nano.dtb"
+sync

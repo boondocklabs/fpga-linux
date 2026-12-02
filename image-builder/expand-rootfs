@@ -1,0 +1,37 @@
+#!/bin/sh
+set -eu
+export LC_ALL=C
+
+if [ "$(findmnt -n -o FSTYPE --mountpoint /)" != ext4 ]; then
+    echo 'Expected an ext4 root filesystem' >&2
+    exit 1
+fi
+
+# Resolve the mounted device even when the kernel names it /dev/root.
+root_dev=$(findmnt -nr -o MAJ:MIN --mountpoint /)
+if ! root_sys=$(readlink -e "/sys/dev/block/$root_dev") ||
+   [ ! -f "$root_sys/partition" ]; then
+    echo "Expected a partition for the root device: $root_dev" >&2
+    exit 1
+fi
+root="/dev/${root_sys##*/}"
+disk_sys=${root_sys%/*}
+disk="/dev/${disk_sys##*/}"
+part=$(cat "$root_sys/partition")
+
+# Exit status 1 means the partition already fills the available space.
+growpart --fudge 0 --update off "$disk" "$part" || [ "$?" -eq 1 ]
+
+# Check the on-disk size even on retries after a successful table write.
+sectors=$(partx --raw --noheadings --nr "$part" -o SECTORS "$disk")
+if [ "$(blockdev --getsz "$root")" != "$sectors" ]; then
+    partx --update --nr "$part" "$disk"
+fi
+if [ "$(blockdev --getsz "$root")" != "$sectors" ]; then
+    echo "Kernel partition size has not caught up for $root" >&2
+    exit 1
+fi
+
+resize2fs "$root"
+mkdir -p /var/lib/fpga-image
+touch /var/lib/fpga-image/rootfs-expanded

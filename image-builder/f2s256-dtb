@@ -1,0 +1,14 @@
+#!/bin/sh
+# Apply the Linux bridge policy for the bitstream loaded by U-Boot.
+set -eu
+output=$3
+fdtoverlay -i "$1" -o "$output" "$2"
+for label in fpga_bridge0 fpga_bridge1 fpga_bridge2 fpga_bridge3; do
+    node=$(fdtget "$output" /__symbols__ "$label")
+    enable=1
+    [ "$label" != fpga_bridge2 ] || enable=0
+    fdtput -t s "$output" "$node" status okay
+    fdtput -t x "$output" "$node" bridge-enable "$enable"
+done
+fdtput -t s "$output" / model "$4"
+fdtput -t s "$output" / compatible $5

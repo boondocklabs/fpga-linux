@@ -1,0 +1,11 @@
+[Unit]
+Description=Expand the root filesystem to fill the SD card
+ConditionPathExists=!/var/lib/fpga-image/rootfs-expanded
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/expand-rootfs
+
+[Install]
+WantedBy=multi-user.target

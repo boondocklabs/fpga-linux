@@ -1,0 +1,1 @@
+if mmc dev 0; then if fatload mmc 0:1 0x01000000 litex_hps.rbf; then bridge disable; if fpga load 0 0x01000000 ${filesize}; then echo LiteX FPGA configured; else echo LiteX FPGA configuration failed; fi; fi; sysboot mmc 0:1 any 0x02200000 /extlinux/extlinux.conf; fi

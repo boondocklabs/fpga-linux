@@ -1,0 +1,17 @@
+#!/bin/sh
+# Refresh the FAT files consumed by the stock Parallella QSPI U-Boot.
+set -eu
+version=${1:?Pass the kernel release}
+boot=/boot/firmware
+IFS= read -r dtb_source < /etc/fpga-boot-dtb
+dtb=$(find "/usr/lib/linux-image-$version" -name "$dtb_source" -print -quit)
+test -n "$dtb"
+mkimage -A arm -O linux -T kernel -C none -a 0x8000 -e 0x8000 \
+    -n "Debian $version" -d "/boot/vmlinuz-$version" "$boot/uImage.new"
+mkimage -A arm -O linux -T ramdisk -C none \
+    -n "Debian initramfs" -d "/boot/initrd.img-$version" "$boot/uInitrd.new"
+install -m644 "$dtb" "$boot/devicetree.dtb.new"
+mv "$boot/uImage.new" "$boot/uImage"
+mv "$boot/uInitrd.new" "$boot/uInitrd"
+mv "$boot/devicetree.dtb.new" "$boot/devicetree.dtb"
+sync

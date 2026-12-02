@@ -1,0 +1,19 @@
+/dts-v1/;
+/plugin/;
+/ {
+    fragment@0 {
+        target-path = "/soc/base_fpga_region";
+        __overlay__ {
+            /* When adding register-based LW-bridge peripherals, define:
+             * #address-cells = <1>;
+             * #size-cells = <1>;
+             * ranges = <0x0 0xff200000 0x00200000>;
+             * Add only the real devices present in your design.
+             */
+            /* fpga-load sets firmware-name and fpga-bridges.
+             * Add only peripherals present in the matching FPGA design.
+             * generic-uio needs kernel argument uio_pdrv_genirq.of_id=generic-uio.
+             */
+        };
+    };
+};

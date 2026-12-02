@@ -1,0 +1,183 @@
+--- a/dtbocfg.c
++++ b/dtbocfg.c
+@@ -38,6 +38,7 @@
+ #include <linux/limits.h>
+ #include <linux/file.h>
+ #include <linux/version.h>
++#include <linux/mutex.h>
+ 
+ #define DRIVER_NAME        "dtbocfg"
+ #define DRIVER_VERSION     "0.1.1"
+@@ -47,6 +48,7 @@
+  */
+ struct dtbocfg_overlay_item {
+     struct config_item	    item;
++    struct mutex            lock;
+ #if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0))
+     struct device_node*     node;
+ #endif
+@@ -63,6 +65,9 @@
+ static int dtbocfg_overlay_item_create(struct dtbocfg_overlay_item *overlay)
+ {
+     int ret_val;
++
++    if (!overlay->dtbo || overlay->dtbo_size < 40)
++        return -EINVAL;
+ 
+ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 17, 0))
+     {
+@@ -75,6 +80,11 @@
+ #endif
+         if (ret_val != 0) {
+             pr_err("%s: Failed to apply overlay (ret_val=%d)\n", __func__, ret_val);
++            if (ovcs_id > 0) {
++                overlay->id = ovcs_id;
++                if (!of_overlay_remove(&overlay->id))
++                    overlay->id = -1;
++            }
+             goto failed;
+         }
+         overlay->id = ovcs_id;
+@@ -139,16 +149,19 @@
+  * @overlay: Pointer to Device Tree Overlay Item
+  * return    none
+  */
+-static void dtbocfg_overlay_item_release(struct dtbocfg_overlay_item *overlay)
++static int dtbocfg_overlay_item_release(struct dtbocfg_overlay_item *overlay)
+ {
+     if (overlay->id >= 0) {
+ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 15, 0))
+-        of_overlay_remove(&overlay->id);
++        int ret = of_overlay_remove(&overlay->id);
++        if (ret)
++            return ret;
+ #else        
+         of_overlay_destroy(overlay->id);
+ #endif        
+         overlay->id = -1;
+     }
++    return 0;
+ }
+ 
+ /**
+@@ -168,7 +181,7 @@
+  * @count: Size of Value Buffer Size
+  * return  Stored Size or Error Status.
+  */
+-static ssize_t dtbocfg_overlay_item_status_store(struct config_item *item, const char *buf, size_t count)
++static ssize_t dtbocfg_overlay_item_status_store_locked(struct config_item *item, const char *buf, size_t count)
+ {
+     struct dtbocfg_overlay_item *overlay = container_of_dtbocfg_overlay_item(item);
+     ssize_t       status;
+@@ -178,11 +191,15 @@
+     }
+     if (value == 0) {
+         if (overlay->id >= 0) {
+-            dtbocfg_overlay_item_release(overlay);
++            status = dtbocfg_overlay_item_release(overlay);
++            if (status)
++                return status;
+         }
+     } else {
+         if (overlay->id  < 0) {
+-            dtbocfg_overlay_item_create(overlay);
++            status = dtbocfg_overlay_item_create(overlay);
++            if (status)
++                return status;
+         }
+     }
+     return count;
+@@ -196,7 +213,7 @@
+  * @page : Pointer to Value for Store
+  * return  String Size or Error Status.
+  */
+-static ssize_t dtbocfg_overlay_item_status_show(struct config_item *item, char *page)
++static ssize_t dtbocfg_overlay_item_status_show_locked(struct config_item *item, char *page)
+ {
+     struct dtbocfg_overlay_item *overlay = container_of_dtbocfg_overlay_item(item);
+     return sprintf(page, "%d\n", overlay->id >= 0 ? 1 : 0);
+@@ -209,7 +226,7 @@
+  * @count: Size of Value Buffer
+  * return  Stored Size or Error Status.
+  */
+-static ssize_t dtbocfg_overlay_item_dtbo_write(struct config_item *item, const void *buf, size_t count)
++static ssize_t dtbocfg_overlay_item_dtbo_write_locked(struct config_item *item, const void *buf, size_t count)
+ {
+     struct dtbocfg_overlay_item *overlay = container_of_dtbocfg_overlay_item(item);
+ 
+@@ -239,15 +256,18 @@
+  * @size : Size of the supplied buffer
+  * return  Read Size
+  */
+-static ssize_t dtbocfg_overlay_item_dtbo_read(struct config_item *item, void *buf, size_t size)
++static ssize_t dtbocfg_overlay_item_dtbo_read_locked(struct config_item *item, void *buf, size_t size)
+ {
+     struct dtbocfg_overlay_item *overlay = container_of_dtbocfg_overlay_item(item);
+ 
+     if (overlay->dtbo == NULL)
+         return 0;
+ 
+-    if (buf != NULL)
++    if (buf != NULL) {
++        if (size < overlay->dtbo_size)
++            return -EOVERFLOW;
+         memcpy(buf, overlay->dtbo, overlay->dtbo_size);
++    }
+ 
+     return overlay->dtbo_size;
+ }
+@@ -255,6 +275,46 @@
+ /**
+  * Device Tree Blob Overlay Attribute Structure
+  */
++static ssize_t dtbocfg_overlay_item_status_store(struct config_item *item, const char *buf, size_t count)
++{
++    struct dtbocfg_overlay_item *overlay = container_of_dtbocfg_overlay_item(item);
++    ssize_t ret;
++    mutex_lock(&overlay->lock);
++    ret = dtbocfg_overlay_item_status_store_locked(item, buf, count);
++    mutex_unlock(&overlay->lock);
++    return ret;
++}
++
++static ssize_t dtbocfg_overlay_item_status_show(struct config_item *item, char *page)
++{
++    struct dtbocfg_overlay_item *overlay = container_of_dtbocfg_overlay_item(item);
++    ssize_t ret;
++    mutex_lock(&overlay->lock);
++    ret = dtbocfg_overlay_item_status_show_locked(item, page);
++    mutex_unlock(&overlay->lock);
++    return ret;
++}
++
++static ssize_t dtbocfg_overlay_item_dtbo_write(struct config_item *item, const void *buf, size_t count)
++{
++    struct dtbocfg_overlay_item *overlay = container_of_dtbocfg_overlay_item(item);
++    ssize_t ret;
++    mutex_lock(&overlay->lock);
++    ret = dtbocfg_overlay_item_dtbo_write_locked(item, buf, count);
++    mutex_unlock(&overlay->lock);
++    return ret;
++}
++
++static ssize_t dtbocfg_overlay_item_dtbo_read(struct config_item *item, void *buf, size_t size)
++{
++    struct dtbocfg_overlay_item *overlay = container_of_dtbocfg_overlay_item(item);
++    ssize_t ret;
++    mutex_lock(&overlay->lock);
++    ret = dtbocfg_overlay_item_dtbo_read_locked(item, buf, size);
++    mutex_unlock(&overlay->lock);
++    return ret;
++}
++
+ CONFIGFS_BIN_ATTR(dtbocfg_overlay_item_, dtbo, NULL, 1024 * 1024); // 1MiB should be way more than enough
+ CONFIGFS_ATTR(dtbocfg_overlay_item_, status);
+ 
+@@ -320,6 +380,7 @@
+ 
+     if (!overlay)
+         return ERR_PTR(-ENOMEM);
++    mutex_init(&overlay->lock);
+     overlay->id        = -1;
+     overlay->dtbo      = NULL;
+     overlay->dtbo_size = 0;
