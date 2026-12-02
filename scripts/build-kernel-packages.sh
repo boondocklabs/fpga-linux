@@ -9,7 +9,9 @@ output=$(realpath -m "$2")
 checkout=$(cd -- "$(dirname -- "$0")/.." && pwd)
 context=$(mktemp -d)
 trap 'rm -rf "$context"' EXIT
-mkdir -p "$context/rust-project" "$output"
+# Keep the source directory owned by the caller. Docker exports files as root,
+# but the caller adds the builder source archive after the container exits.
+mkdir -p "$context/rust-project" "$output/sources"
 cp "$checkout"/{Cargo.toml,Cargo.lock,build.rs} "$context/rust-project/"
 cp -R "$checkout/src" "$context/rust-project/"
 cp -R "$checkout"/{boards,image-builder} "$context/"
