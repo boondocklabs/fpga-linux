@@ -153,8 +153,19 @@ pub(super) fn compile(
         ));
     }
 
+    let jobs = env::var("FPGA_BUILD_JOBS").unwrap_or_else(|_| "24".into());
+    if jobs
+        .parse::<usize>()
+        .ok()
+        .filter(|jobs| *jobs > 0)
+        .is_none()
+    {
+        return Err(io::Error::other(
+            "FPGA_BUILD_JOBS must be a positive integer",
+        ));
+    }
     run(kbuild().args([
-        "-j24",
+        &format!("-j{jobs}"),
         &format!("KDEB_PKGVERSION={version}-{revision}"),
         &format!("KDEB_SOURCENAME=linux-{}", suffix.trim_start_matches('-')),
         "KBUILD_BUILD_USER=fpga-builder",

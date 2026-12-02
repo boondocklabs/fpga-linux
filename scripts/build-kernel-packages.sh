@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ $# != 2 ]]; then
+    echo "Usage: $0 BOARD OUTPUT_DIRECTORY" >&2
+    exit 2
+fi
+board=$1
+output=$(realpath -m "$2")
+checkout=$(cd -- "$(dirname -- "$0")/.." && pwd)
+context=$(mktemp -d)
+trap 'rm -rf "$context"' EXIT
+mkdir -p "$context/rust-project" "$output"
+cp "$checkout"/{Cargo.toml,Cargo.lock,build.rs} "$context/rust-project/"
+cp -R "$checkout/src" "$context/rust-project/"
+cp -R "$checkout"/{boards,image-builder} "$context/"
+docker build -t fpga-kernel-builder -f "$context/image-builder/Dockerfile.builder" "$context"
+docker run --rm --init \
+    --mount "type=bind,source=$output,target=/result" \
+    --env FPGA_BUILD_JOBS="${FPGA_BUILD_JOBS:-2}" \
+    --env FPGA_KERNEL_REVISION \
+    fpga-kernel-builder fpga-sd-builder --kernel-only "$board" /result
+git -C "$checkout" archive --format=tar.gz HEAD > "$output/sources/fpga-linux-source.tar.gz"
+git -C "$checkout" rev-parse HEAD > "$output/source-commit"
+(cd "$output" && sha256sum *.deb > PACKAGES.sha256)

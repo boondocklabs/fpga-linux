@@ -1,0 +1,123 @@
+name: Build and publish FPGA kernels
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/kernels.yml
+      - boards/**
+      - src/builder/**
+      - src/bundle.rs
+      - src/bin/fpga-sd-builder.rs
+      - build.rs
+      - Cargo.*
+      - image-builder/**
+      - scripts/**
+      - apt/**
+  pull_request:
+    paths:
+      - .github/workflows/kernels.yml
+      - boards/**
+      - src/**
+      - build.rs
+      - Cargo.*
+      - image-builder/**
+      - scripts/**
+      - apt/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kernels-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  matrix:
+    runs-on: ubuntu-24.04
+    outputs:
+      kernels: ${{ steps.matrix.outputs.kernels }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: matrix
+        run: echo "kernels=$(python3 scripts/kernel-matrix.py)" >> "$GITHUB_OUTPUT"
+
+  kernel:
+    needs: matrix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.matrix.outputs.kernels) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check shell syntax
+        run: for script in scripts/*.sh; do bash -n "$script"; done
+      - name: Compile kernel image, headers, and Rust sample
+        env:
+          BOARD: ${{ matrix.board }}
+          FPGA_BUILD_JOBS: "2"
+          FPGA_KERNEL_REVISION: ${{ matrix.revision }}+ci${{ github.run_number }}.${{ github.run_attempt }}
+        run: bash scripts/build-kernel-packages.sh "$BOARD" "$RUNNER_TEMP/packages"
+      - name: Check package architecture
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          for package in "$RUNNER_TEMP/packages/"*.deb; do
+            test "$(dpkg-deb --field "$package" Architecture)" = "$ARCH"
+            dpkg-deb --field "$package" Package Version Architecture
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernel-${{ matrix.board }}
+          path: ${{ runner.temp }}/packages/
+          if-no-files-found: error
+          retention-days: 30
+
+  repository:
+    needs: kernel
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: kernel-*
+          path: packages
+      - name: Install APT repository tools
+        run: sudo apt-get update && sudo apt-get install -y apt-utils dpkg-dev gnupg gpgv
+      - name: Test signed multiarch repository
+        run: bash scripts/test-apt-repo.sh
+      - name: Sign repository
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$APT_GPG_PRIVATE_KEY" || { echo "::error::Configure the APT_GPG_PRIVATE_KEY repository secret"; exit 1; }
+          export GNUPGHOME
+          GNUPGHOME=$(mktemp -d)
+          chmod 700 "$GNUPGHOME"
+          trap 'rm -rf "$GNUPGHOME"' EXIT
+          printf '%s\n' "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
+          export APT_SIGNING_KEY
+          APT_SIGNING_KEY=$(gpg --batch --list-secret-keys --with-colons | awk -F: '$1 == "fpr" {print $10; exit}')
+          test "$APT_SIGNING_KEY" = "$(cat apt/signing-key-fingerprint.txt)"
+          bash scripts/make-apt-repo.sh packages pages
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: pages
+
+  deploy:
+    needs: repository
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

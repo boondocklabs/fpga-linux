@@ -452,8 +452,26 @@ pub fn entry(args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<()> {
 /// Launch a build using the board definitions and build files bundled in this executable.
 pub fn cli(args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<()> {
     let mut args: Vec<PathBuf> = args.map(PathBuf::from).collect();
-    let usage = "Usage: fpga-sd-builder PROFILE OUTPUT_DIRECTORY";
+    let usage = "Usage: fpga-sd-builder PROFILE OUTPUT_DIRECTORY\n       fpga-sd-builder --kernel-only BOARD OUTPUT_DIRECTORY";
     match args.first().and_then(|arg| arg.to_str()) {
+        Some("--kernel-only") => {
+            let [_, board, output] = args.as_slice() else {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, usage));
+            };
+            let board = board
+                .to_str()
+                .filter(|id| {
+                    !id.is_empty()
+                        && id
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                })
+                .ok_or_else(|| io::Error::other("Invalid board ID"))?;
+            let base = crate::bundle::cache_dir()?;
+            crate::bundle::install_bundle(&base)?;
+            let output = env::current_dir()?.join(output);
+            return build_kernel_only(&base, board, &output);
+        }
         Some("--internal-base") => {
             args.remove(0);
             return entry(args.into_iter().map(PathBuf::into_os_string));
@@ -489,4 +507,71 @@ pub fn cli(args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<()> {
         .arg(&profile)
         .arg(env::current_exe()?)
         .arg("--internal-base"))
+}
+
+fn build_kernel_only(base: &Path, board: &str, output: &Path) -> io::Result<()> {
+    let mut definition: toml::Table = toml::from_str(&fs::read_to_string(
+        base.join("boards").join(board).join("board.toml"),
+    )?)
+    .map_err(io::Error::other)?;
+    if let Ok(revision) = env::var("FPGA_KERNEL_REVISION") {
+        if revision.is_empty()
+            || !revision
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"+.~".contains(&b))
+        {
+            return Err(io::Error::other("Invalid FPGA_KERNEL_REVISION"));
+        }
+        definition
+            .get_mut("build")
+            .and_then(toml::Value::as_table_mut)
+            .ok_or_else(|| io::Error::other("Missing build settings"))?
+            .insert("kernel_revision".into(), revision.into());
+    }
+    let settings = Settings::new(&definition)?;
+    for dir in ["build", "downloads", "src", "logs", "output"] {
+        fs::create_dir_all(base.join(dir))?;
+    }
+    fs::create_dir_all(output)?;
+    let lock = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(base.join("build/.image-build.lock"))?;
+    lock.try_lock()
+        .map_err(|error| io::Error::other(format!("Cannot lock kernel build: {error}")))?;
+    env::set_current_dir(base)?;
+    let kernel = settings.kernel_package("image")?;
+    let headers = settings.kernel_package("headers")?;
+    kernel::compile(base, &settings, &kernel, &headers)?;
+    let artifacts = base.join(settings.get("kernel_output")?);
+    run(Command::new("sha256sum")
+        .current_dir(&artifacts)
+        .args(["-c", "SHA256SUMS"]))?;
+    for entry in fs::read_dir(artifacts)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            fs::copy(entry.path(), output.join(entry.file_name()))?;
+        }
+    }
+    // Preserve the exact board settings, including the CI package revision.
+    fs::write(
+        output.join("board.toml"),
+        toml::to_string(&definition).map_err(io::Error::other)?,
+    )?;
+    let sources = output.join("sources");
+    fs::create_dir_all(&sources)?;
+    for entry in fs::read_dir(base.join("downloads"))? {
+        let entry = entry?;
+        if entry.file_type()?.is_file()
+            && !entry.file_name().to_string_lossy().ends_with(".partial")
+        {
+            fs::copy(entry.path(), sources.join(entry.file_name()))?;
+        }
+    }
+    fs::copy(
+        base.join("dtbocfg-fixes.patch"),
+        sources.join("dtbocfg-fixes.patch"),
+    )?;
+    Ok(())
 }

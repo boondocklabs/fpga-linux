@@ -30,6 +30,56 @@ profile. The Docker volume retains downloaded sources and build artifacts.
 Internet access is used to download the toolchain, kernel sources and Debian
 packages. The build cache is separate from the image output.
 
+## Kernel packages and APT repository
+
+The [kernel workflow](.github/workflows/kernels.yml) builds on pushes to
+`main`, pull requests, and manual dispatch. It groups matching board kernel
+definitions, then builds Linux image and header packages for Cyclone V SoC,
+Parallella, and LiteX RV64. Each run adds a `+ciRUN.ATTEMPT` Debian revision.
+Pull requests upload build artifacts. Successful `main` builds sign and deploy
+the complete package set to GitHub Pages.
+
+Enable **Settings → Pages → GitHub Actions** and configure the repository
+secret `APT_GPG_PRIVATE_KEY` with an ASCII-armored, passphrase-free OpenPGP
+signing private key, as in `debian-tegra`. Keep this key stable so installed
+clients continue to trust new publications. The workflow exports its public
+key and fingerprint alongside the repository. Signing credentials are used
+only after all kernel builds succeed.
+
+On the board, install the repository key and source:
+
+```sh
+curl -fsSL https://boondocklabs.github.io/fpga-linux/archive-keyring.gpg |
+  sudo tee /usr/share/keyrings/fpga-linux.gpg >/dev/null
+echo "deb [signed-by=/usr/share/keyrings/fpga-linux.gpg] https://boondocklabs.github.io/fpga-linux trixie main" |
+  sudo tee /etc/apt/sources.list.d/fpga-linux.list
+sudo apt update
+```
+
+The signing key fingerprint is `5638D1435A05AA4AE804FAADC2A64B6412E1EF9F`.
+The [public key](apt/archive-keyring.gpg) is also tracked in this repository.
+Verify the downloaded key against this fingerprint before trusting it. The matching image package is
+`linux-image-6.18.62-de10-nano-rust` for both Terasic boards,
+`linux-image-6.18.62-parallella-rust-fpga` for both Parallella variants,
+or `linux-image-6.18.62-litex-riscv64` for LiteX RV64. Install the corresponding
+`linux-headers-` package when compiling modules. Existing SD image boot hooks
+update Terasic and Parallella boot files. LiteX boot bundles need regeneration
+after an update.
+
+Pages serves the latest complete successful publication. Package artifacts
+are retained in Actions for 30 days. Exact kernel source archives, board
+settings, generated kernel configuration, and the builder source revision
+are published under `sources/` with checksums.
+
+To build just the kernel locally in the prepared Linux build environment:
+
+```sh
+fpga-sd-builder --kernel-only parallella-z7020 /path/to/kernel-output
+```
+
+`FPGA_BUILD_JOBS` controls compiler parallelism. `FPGA_KERNEL_REVISION`
+overrides the Debian revision for kernel-only builds.
+
 To build from an existing profile:
 
 ```sh

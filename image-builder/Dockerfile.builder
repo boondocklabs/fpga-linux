@@ -15,7 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
 ENV PATH="/opt/cargo/bin:${PATH}"
 RUN curl -fsSLo /tmp/rustup.sh https://sh.rustup.rs && \
-    sh /tmp/rustup.sh -y --no-modify-path --profile minimal --component rust-src && \
+    sh /tmp/rustup.sh -y --no-modify-path --profile minimal --component rust-src,rustfmt && \
     rm /tmp/rustup.sh
 
 COPY rust-project/ /tmp/rust-project/
