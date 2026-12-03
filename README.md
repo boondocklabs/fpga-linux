@@ -10,6 +10,15 @@ cargo install --locked --path .
 fpga-builder image.fpga-config
 ```
 
+Prebuilt TUI binaries are available from successful runs of
+[Build TUI binaries](https://github.com/boondocklabs/fpga-linux/actions/workflows/tui.yml).
+Download the artifact for Linux or macOS, with either x86-64 or ARM64,
+unzip the artifact, then extract its `.tar.gz` archive and run `./fpga-builder`
+inside the extracted directory. Each archive includes the embedded board
+assets, license notices, source commit, and a SHA-256 checksum alongside it.
+Linux binaries require glibc 2.39 or newer. macOS image builds require Docker
+Desktop. Artifacts are retained for 30 days.
+
 Tab to Build or Save profile and press Enter. Press Enter on the SSH field to choose a public key. On a Terasic target, press Enter on Gateware to choose the bundled default
 or browse for a local bundle. Use Right to open a directory and Enter to
 select it. Parallella
