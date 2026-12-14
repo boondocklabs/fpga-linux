@@ -47,11 +47,20 @@ packages. The build cache is separate from the image output.
 ## Kernel packages and APT repository
 
 The [kernel workflow](.github/workflows/kernels.yml) builds on pushes to
-`main`, pull requests, and manual dispatch. It groups matching board kernel
+`main`, pull requests, and manual dispatch. It checks kernel.org daily for
+a newer upstream **6.18 LTS** release, without changing Debian userspace
+or switching kernel series. It groups matching board kernel
 definitions, then builds Linux image and header packages for Cyclone V SoC,
 Parallella, and LiteX RV64. Each run adds a `+ciRUN.ATTEMPT` Debian revision.
 Pull requests upload build artifacts. Successful `main` builds sign and deploy
 the complete package set to GitHub Pages.
+
+The scheduled run pins the upstream version and tarball SHA-256, then builds
+all three kernel families, including the matching Terasic LiteX DDR module.
+It advances `main` only after the builds and repository signing succeed,
+then deploys the tested packages. A failed check leaves the old pin in place.
+Use manual dispatch's `check` mode to preview a candidate without building,
+writing to `main`, or publishing.
 
 Enable **Settings → Pages → GitHub Actions** and configure the repository
 secret `APT_GPG_PRIVATE_KEY` with an ASCII-armored, passphrase-free OpenPGP
@@ -72,18 +81,19 @@ sudo apt update
 
 The signing key fingerprint is `5638D1435A05AA4AE804FAADC2A64B6412E1EF9F`.
 The [public key](apt/archive-keyring.gpg) is also tracked in this repository.
-Verify the downloaded key against this fingerprint before trusting it. The matching image package is
-`linux-image-6.18.62-de10-nano-rust` for both Terasic boards,
-`linux-image-6.18.62-parallella-rust-fpga` for both Parallella variants,
-or `linux-image-6.18.62-litex-riscv64` for LiteX RV64. Install the corresponding
-`linux-headers-` package when compiling modules. Existing SD image boot hooks
+Verify the downloaded key against this fingerprint before trusting it.
+Find the current versioned package with `apt-cache search '^linux-image-6\.18\.'`.
+Choose the `-de10-nano-rust` suffix for both Terasic boards,
+`-parallella-rust-fpga` for Parallella, or `-litex-riscv64` for LiteX RV64.
+Install the corresponding `linux-headers-` package when compiling modules. Existing SD image boot hooks
 update Terasic and Parallella boot files. LiteX boot bundles need regeneration
 after an update.
 
 Pages serves the latest complete successful publication. Package artifacts
 are retained in Actions for 30 days. Exact kernel source archives, board
 settings, generated kernel configuration, and the builder source revision
-are published under `sources/` with checksums.
+are published under `sources/` with checksums, alongside the matching
+out-of-tree modules. APT does not install those loose modules automatically.
 
 To build just the kernel locally in the prepared Linux build environment:
 

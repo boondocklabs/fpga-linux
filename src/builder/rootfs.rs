@@ -354,7 +354,8 @@ pub(super) fn stage_gateware(base: &Path, root: &Path, settings: &Settings<'_>) 
         [
             base.join(settings.get("gateware_rbf")?),
             base.join(settings.get("gateware_overlay")?),
-            base.join(settings.get("gateware_module")?),
+            base.join(settings.get("kernel_output")?)
+                .join("litex_ddr.ko"),
         ]
     };
     let release = settings.release()?;

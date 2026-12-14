@@ -24,37 +24,118 @@ on:
       - image-builder/**
       - scripts/**
       - apt/**
+  schedule:
+    - cron: '37 10 * * *'
   workflow_dispatch:
+    inputs:
+      kernel_update:
+        description: Build current pins, check upstream without writing, or apply an update
+        type: choice
+        options: [build, check, update]
+        default: build
 
 permissions:
   contents: read
 
 concurrency:
-  group: kernels-${{ github.ref }}
+  group: kernels-${{ github.ref }}${{ inputs.kernel_update == 'check' && '-check' || '' }}
   cancel-in-progress: false
 
 jobs:
-  matrix:
+  prepare:
     runs-on: ubuntu-24.04
     outputs:
-      kernels: ${{ steps.matrix.outputs.kernels }}
+      kernels: ${{ steps.plan.outputs.kernels }}
+      build: ${{ steps.plan.outputs.build }}
+      candidate: ${{ steps.plan.outputs.candidate }}
+      source: ${{ steps.plan.outputs.source }}
     steps:
       - uses: actions/checkout@v4
-      - id: matrix
-        run: echo "kernels=$(python3 scripts/kernel-matrix.py)" >> "$GITHUB_OUTPUT"
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test the kernel release selector
+        run: python3 scripts/test-update-kernel.py
+      - id: plan
+        env:
+          UPDATE: ${{ github.event_name == 'schedule' && 'update' || inputs.kernel_update }}
+        run: |
+          set -euo pipefail
+          if [[ "$UPDATE" == check || "$UPDATE" == update ]]; then
+            test "$GITHUB_REF" = refs/heads/main
+            curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --max-time 120 \
+              https://www.kernel.org/releases.json -o "$RUNNER_TEMP/releases.json"
+            release=$(python3 scripts/update-kernel.py --releases "$RUNNER_TEMP/releases.json")
+            if [[ -z "$release" ]]; then
+              echo 'build=false' >> "$GITHUB_OUTPUT"
+              echo 'No newer 6.18 LTS release.' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --max-time 120 \
+              https://cdn.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc -o "$RUNNER_TEMP/sha256sums.asc"
+            updated=$(python3 scripts/update-kernel.py --releases "$RUNNER_TEMP/releases.json" \
+              --checksums "$RUNNER_TEMP/sha256sums.asc")
+            test "$updated" = "$release"
+            echo "Upstream 6.18 LTS candidate: $release" >> "$GITHUB_STEP_SUMMARY"
+            git diff --check
+            git diff -- boards/
+            if [[ "$UPDATE" == check ]]; then
+              echo 'build=false' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            git add -- boards/*/board.toml
+            git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "Update upstream FPGA Linux kernel to $release"
+            git branch kernel-candidate
+            git bundle create "$RUNNER_TEMP/kernel.bundle" "${GITHUB_SHA}..refs/heads/kernel-candidate"
+            echo 'candidate=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'candidate=false' >> "$GITHUB_OUTPUT"
+          fi
+          echo "source=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "kernels=$(python3 scripts/kernel-matrix.py)" >> "$GITHUB_OUTPUT"
+          echo 'build=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.candidate == 'true'
+        with:
+          name: kernel-candidate
+          path: ${{ runner.temp }}/kernel.bundle
+          retention-days: 7
+          if-no-files-found: error
 
   kernel:
-    needs: matrix
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.matrix.outputs.kernels) }}
+      matrix: ${{ fromJSON(needs.prepare.outputs.kernels) }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: needs.prepare.outputs.candidate == 'true'
+        with:
+          name: kernel-candidate
+          path: ${{ runner.temp }}/candidate
+      - name: Check out the exact source to build
+        env:
+          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.source }}
+        run: |
+          set -euo pipefail
+          if [[ "$CANDIDATE" == true ]]; then
+            git fetch "$RUNNER_TEMP/candidate/kernel.bundle" refs/heads/kernel-candidate
+            git checkout --detach FETCH_HEAD
+          fi
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
       - name: Check shell syntax
         run: for script in scripts/*.sh; do bash -n "$script"; done
-      - name: Compile kernel image, headers, and Rust sample
+      - name: Compile kernels, headers, and matching modules
         env:
           BOARD: ${{ matrix.board }}
           FPGA_BUILD_JOBS: "2"
@@ -71,21 +152,31 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: kernel-${{ matrix.board }}
+          name: kernel-build-${{ matrix.board }}
           path: ${{ runner.temp }}/packages/
           if-no-files-found: error
           retention-days: 30
 
   repository:
-    needs: kernel
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [prepare, kernel]
+    if: needs.prepare.outputs.build == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          pattern: kernel-*
+          pattern: kernel-build-*
           path: packages
+      - name: Check package provenance
+        env:
+          SOURCE_SHA: ${{ needs.prepare.outputs.source }}
+        run: |
+          set -euo pipefail
+          for stamp in packages/*/source-commit; do
+            test "$(cat "$stamp")" = "$SOURCE_SHA"
+          done
       - name: Install APT repository tools
         run: sudo apt-get update && sudo apt-get install -y apt-utils dpkg-dev gnupg gpgv
       - name: Test signed multiarch repository
@@ -109,8 +200,37 @@ jobs:
         with:
           path: pages
 
+  promote:
+    needs: [prepare, repository]
+    if: needs.prepare.outputs.candidate == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: kernel-candidate
+          path: ${{ runner.temp }}/candidate
+      - name: Fast-forward main to the tested candidate
+        env:
+          SOURCE_SHA: ${{ needs.prepare.outputs.source }}
+        run: |
+          set -euo pipefail
+          git fetch "$RUNNER_TEMP/candidate/kernel.bundle" refs/heads/kernel-candidate
+          test "$(git rev-parse FETCH_HEAD)" = "$SOURCE_SHA"
+          test "$(git rev-parse FETCH_HEAD^)" = "$GITHUB_SHA"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          # No force: a concurrent unrelated commit on main must not be overwritten.
+          git push origin "${SOURCE_SHA}:refs/heads/main"
+
   deploy:
-    needs: repository
+    needs: [prepare, repository, promote]
+    if: >-
+      ${{ !cancelled() && needs.repository.result == 'success' &&
+      (needs.prepare.outputs.candidate == 'false' || needs.promote.result == 'success') }}
     runs-on: ubuntu-24.04
     permissions:
       pages: write

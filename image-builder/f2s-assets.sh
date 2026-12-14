@@ -7,7 +7,7 @@ f2s_enabled() {
     else
         f2s_rbf="$base/$board_gateware_rbf"
         f2s_overlay="$base/$board_gateware_overlay"
-        f2s_module="$base/$board_gateware_module"
+        f2s_module="$base/$board_kernel_output/litex_ddr.ko"
     fi
 }
 
@@ -17,8 +17,9 @@ f2s_verify_assets() {
         test -s "$f2s_rbf" && test -s "$f2s_overlay" && test -s "$f2s_module"
         return
     fi
+    # The default driver is compiled with the selected kernel and checked
+    # with the kernel artifacts, not as part of the static gateware.
     printf '%s  %s\n' \
         "$board_gateware_rbf_sha256" "$f2s_rbf" \
-        "$board_gateware_overlay_sha256" "$f2s_overlay" \
-        "$board_gateware_module_sha256" "$f2s_module" | sha256sum -c -
+        "$board_gateware_overlay_sha256" "$f2s_overlay" | sha256sum -c -
 }

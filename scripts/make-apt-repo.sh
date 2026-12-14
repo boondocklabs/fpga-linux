@@ -28,6 +28,11 @@ for artifact in "$artifacts"/*; do
     mkdir "$repo/sources/$family"
     cp -R "$artifact/sources" "$repo/sources/$family/"
     cp "$artifact"/{board.toml,kernel.config,source-commit} "$repo/sources/$family/"
+    for module in dtbocfg litex_ddr; do
+        if [[ -f "$artifact/$module.ko" ]]; then
+            cp "$artifact/$module.ko" "$repo/sources/$family/"
+        fi
+    done
 done
 cd "$repo"
 for arch in armhf riscv64; do

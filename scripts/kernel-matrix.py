@@ -17,6 +17,7 @@ for path in sorted(Path("boards").glob("*/board.toml")):
         if name.startswith("kernel_")
         or name in ("cross_compile", "debian_arch")
     }
+    kernel["litex_ddr"] = "gateware_rbf" in settings
     for name in ("kernel_fragment", "kernel_seed_fragment"):
         if name in kernel:
             kernel[name] = hashlib.sha256(Path(kernel[name]).read_bytes()).hexdigest()

@@ -4,7 +4,7 @@ Original builder and TUI code is licensed under BSD-2-Clause. The following
 components retain their own licenses.
 
 - `image-builder/f2s-boot.c` declares GPL-2.0-or-later.
-- `boards/*/gateware/litex_ddr.ko` declares GPL. The driver source and
+- The LiteX DDR driver is GPL-2.0. Its source and
   Makefile are supplied in `boards/common/litex-ddr-driver/`, with its
   GPL-2.0 SPDX notice preserved. See `LICENSES/GPL-2.0.txt`.
 - The Terasic gateware uses LiteX, LiteX-Boards, and Migen. Their notices are

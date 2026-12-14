@@ -274,6 +274,7 @@ fn build(base: &Path, output: &Path, profile: &Path) -> io::Result<()> {
     let required = [&kernel, &headers, &artifacts.join("SHA256SUMS")];
     if required.iter().any(|path| !nonempty(path))
         || (!settings.litex_boot() && !nonempty(&artifacts.join("dtbocfg.ko")))
+        || (get("gateware_rbf").is_ok() && !nonempty(&artifacts.join("litex_ddr.ko")))
     {
         kernel::compile(base, &settings, &kernel, &headers)?;
     }

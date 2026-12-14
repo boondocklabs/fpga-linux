@@ -190,6 +190,31 @@ pub(super) fn compile(
         build_overlay_module(base, &artifacts, kbuild)?;
         modules.push("dtbocfg.ko");
     }
+    if get("gateware_rbf").is_ok() {
+        let dir = TempDir::new(&base.join("build"), "litex-ddr")?;
+        let driver = base.join("boards/common/litex-ddr-driver");
+        for file in ["Makefile", "litex_ddr.rs"] {
+            fs::copy(driver.join(file), dir.0.join(file))?;
+        }
+        run(kbuild()
+            .arg(format!("M={}", dir.0.display()))
+            .arg("modules"))?;
+        fs::copy(dir.0.join("litex_ddr.ko"), artifacts.join("litex_ddr.ko"))?;
+        modules.push("litex_ddr.ko");
+    }
+    let release = settings.release()?;
+    for module in &modules {
+        let vermagic = capture(
+            Command::new("modinfo")
+                .args(["-F", "vermagic"])
+                .arg(artifacts.join(module)),
+        )?;
+        if vermagic.split_whitespace().next() != Some(release.as_str()) {
+            return Err(io::Error::other(format!(
+                "{module} targets {vermagic:?}, expected {release}"
+            )));
+        }
+    }
     run(Command::new("sha256sum")
         .current_dir(&artifacts)
         .arg("kernel.config")

@@ -9,7 +9,7 @@ Use an SD card of at least 8 GB.
 ## Contents
 
 - Debian 13 userspace with trixie updates and security repositories.
-- Linux 6.18.62 LTS as `6.18.62-de10-nano-rust`, with ARMv7 Rust support,
+- Linux 6.18 LTS with the `-de10-nano-rust` suffix, with ARMv7 Rust support,
   the Rust sample module, and the SoCFPGA FPGA manager, bridges, device-tree
   overlays, UIO and GPIO support.
 - U-Boot 2025.01 built with the selected board’s native defconfig, SPL, and HPS handoff.
@@ -28,7 +28,7 @@ See fpga-runtime.md for runtime FPGA loading.
 Select **Adapteva Parallella (Zynq 7010)** or **Adapteva Parallella (Zynq 7020)**
 in the configurator. The corresponding profile IDs are `parallella-z7010`
 and `parallella-z7020`. Each produces a `<profile-id>-debian13-armhf.img.zst`.
-Both use Linux `6.18.62-parallella-rust-fpga` with the Rust sample module,
+Both use Linux 6.18 LTS with the `-parallella-rust-fpga` suffix with the Rust sample module,
 Zynq FPGA Manager, and the upstream Parallella device tree.
 
 The FAT partition contains `uEnv.txt`, `uImage`, `uInitrd`, and
@@ -127,8 +127,9 @@ compiled in, so stale saved environments on reused cards cannot override it.
 ## Board-specific LiteX assets
 
 Both Terasic targets include the default 100 MHz, 256-bit LiteX read/write
-bundle. The builder checks the SHA-256 digests of the embedded RBF, overlay,
-and module. To use alternate Terasic gateware, press Enter on Gateware and select
+bundle. The builder checks the SHA-256 digests of the embedded RBF and
+overlay. It builds the bundled driver from source against the same kernel
+and verifies its module release. To use alternate Terasic gateware, press Enter on Gateware and select
 **Browse local bundle…**. Use Right to open a directory and Enter to select
 it. For a headless build, pass `--gateware DIR`. The bundle must contain:
 
