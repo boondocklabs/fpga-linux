@@ -1,9 +1,29 @@
 # FPGA Linux image builder
 
 Build Debian 13 SD images for the Terasic DE0-Nano-SoC, DE10-Nano, and DE25-Nano, and the
-Adapteva Parallella Zynq-7010 and Zynq-7020. The executable embeds the Linux
+Adapteva Parallella Zynq-7010 and Zynq-7020, and Linux-capable LiteX RV64
+softcores. The executable embeds the Linux
 build scripts, Docker recipe, and default Terasic gateware. Run it from any
 directory with no FPGA boards checkout.
+
+## Target support
+
+All targets use Debian 13 and a custom kernel with Rust support enabled.
+
+| Target | Profile ID | Debian architecture | Boot firmware | FPGA support | Validation |
+| --- | --- | --- | --- | --- | --- |
+| Terasic DE0-Nano-SoC | [`de0-nano-soc`](boards/de0-nano-soc/board.toml) | `armhf` (ARMv7) | Built SD SPL and U-Boot | Bundled 100 MHz LiteX, 256-bit FPGA-to-SDRAM read/write, runtime loader | Boot and FPGA/DDR tested |
+| Terasic DE10-Nano | [`de10-nano`](boards/de10-nano/board.toml) | `armhf` (ARMv7) | Built SD SPL and U-Boot | Bundled 100 MHz LiteX, 256-bit FPGA-to-SDRAM read/write, runtime loader | Boot and FPGA/DDR tested |
+| Terasic DE25-Nano | [`de25-nano`](boards/de25-nano/README.md) | `arm64` (AArch64) | Matching QSPI HPS SPL required; builds Trusted Firmware and SD U-Boot FIT | Vendor HPS design required; FPGA manager enabled | Kernel/firmware builds tested; hardware boot pending |
+| Adapteva Parallella Zynq-7010 | [`parallella-z7010`](boards/parallella-z7010/board.toml) | `armhf` (ARMv7) | Existing QSPI U-Boot | Zynq FPGA manager and runtime loader | Boot, Linux FPGA loading, and eLink tested |
+| Adapteva Parallella Zynq-7020 | [`parallella-z7020`](boards/parallella-z7020/board.toml) | `armhf` (ARMv7) | Existing QSPI U-Boot | Zynq FPGA manager and runtime loader | Shared Zynq image flow; separate 7020 hardware verification pending |
+| LiteX RISC-V softcore | [`litex-riscv64`](boards/litex-riscv64/README.md) | `riscv64` (RV64) | LiteX BIOS and supplied OpenSBI/DTB boot bundle; native SD required | User-supplied Linux-capable RV64/MMU gateware | Generic target; SD hardware boot validation pending |
+
+The DE25-Nano uses a separately pinned vendor kernel. Other targets follow
+the scheduled upstream 6.18 LTS updates. See the linked board definitions
+and guides for configuration and boot prerequisites.
+
+## Getting started
 
 ```sh
 cargo install --locked --path .
