@@ -1,10 +1,9 @@
 # FPGA Linux image builder
 
-Build Debian 13 SD images for the Terasic DE0-Nano-SoC, DE10-Nano, and DE25-Nano, and the
-Adapteva Parallella Zynq-7010 and Zynq-7020, and Linux-capable LiteX RV64
-softcores. The executable embeds the Linux
-build scripts, Docker recipe, and default Terasic gateware. Run it from any
-directory with no FPGA boards checkout.
+Build and configure Debian 13 SD cards for FPGA boards from a terminal
+interface. Choose a board, set up your account and SSH access, build an
+image, and write it to an SD card. The tool includes the board definitions,
+image builder, and bundled DE0-Nano-SoC/DE10-Nano gateware.
 
 ## Target support
 
@@ -23,80 +22,125 @@ The DE25-Nano uses a separately pinned vendor kernel. Other targets follow
 the scheduled upstream 6.18 LTS updates. See the linked board definitions
 and guides for configuration and boot prerequisites.
 
-## Getting started
+## Download and run
+
+Download the archive for your operating system and CPU from
+[GitHub Releases](https://github.com/boondocklabs/fpga-linux/releases), along
+with its matching `.tar.gz.sha256` file. Verify it in the download directory:
 
 ```sh
-cargo install --locked --path .
-fpga-builder image.fpga-config
+shasum -a 256 -c <archive>.tar.gz.sha256
 ```
 
-Prebuilt TUI binaries are available from
-[GitHub Releases](https://github.com/boondocklabs/fpga-linux/releases) for Linux
-and macOS on x86-64 and ARM64. Download a `.tar.gz` and its matching
-`.tar.gz.sha256`, then run `shasum -a 256 -c <archive>.tar.gz.sha256` in the
-download directory. Extract the verified archive and run `./fpga-builder`
-inside the extracted directory. Each archive includes embedded board assets,
-license notices, and a `BUILD.txt` identifying the source commit and target.
-Linux binaries require glibc 2.39 or newer. macOS image builds require Docker
-Desktop.
-
-For unreleased builds, see
-[Build TUI binaries](https://github.com/boondocklabs/fpga-linux/actions/workflows/tui.yml).
-Those workflow artifacts expire after 30 days.
-
-Tab to Build or Save profile and press Enter. Press Enter on the SSH field to choose a public key. On a Terasic target, press Enter on Gateware to choose the bundled default
-or browse for a local bundle. Use Right to open a directory and Enter to
-select it. Parallella
-uses the runtime FPGA loader.
-
-For the ARM64 Agilex 5 target, see the [DE25-Nano board guide](boards/de25-nano/README.md)
-for the required QSPI HPS firmware and boot flow.
-
-For Linux-capable LiteX RV64 softcores, select **LiteX RISC-V (RV64)** and
-provide the [LiteX boot bundle](boards/litex-riscv64/README.md) for your gateware.
-
-The [Rust image builder](src/builder/) reads the selected
-profile and board TOML. It configures the kernel, stages Debian and the
-selected gateware, and assembles the SD image using the standard Linux
-filesystem tools. The same builder runs on native Linux, in a Linux
-guest under QEMU, or in Docker Desktop on macOS. On Linux and in a QEMU
-guest, install the [build dependencies and ARM emulation](image-builder/README.md#updates-and-rebuilding).
-On macOS, start Docker Desktop. The launcher reuses an existing Docker
-builder image when its inputs match and creates a fresh container for each
-profile. The Docker volume retains downloaded sources and build artifacts.
-Internet access is used to download the toolchain, kernel sources and Debian
-packages. The build cache is separate from the image output.
-
-## Kernel packages and APT repository
-
-The [kernel workflow](.github/workflows/kernels.yml) builds on pushes to
-`main`, pull requests, and manual dispatch. It checks kernel.org daily for
-a newer upstream **6.18 LTS** release, without changing Debian userspace
-or switching kernel series. It groups matching board kernel
-definitions, then builds Linux image and header packages for Cyclone V SoC,
-Agilex 5 DE25-Nano, Parallella, and LiteX RV64. Each run adds a `+ciRUN.ATTEMPT` Debian revision.
-Pull requests upload build artifacts. Successful `main` builds sign and deploy
-the complete package set to GitHub Pages.
-
-The scheduled run pins the upstream version and tarball SHA-256, then builds
-all kernel families, including the matching Terasic LiteX DDR module.
-The DE25-Nano vendor kernel keeps its own version and checksum pins; the
-scheduled upstream updater leaves those pins unchanged.
-It advances `main` only after the builds and repository signing succeed,
-then deploys the tested packages. A failed check leaves the old pin in place.
-Use manual dispatch's `check` mode to preview a candidate without building,
-writing to `main`, or publishing.
-
-Enable **Settings → Pages → GitHub Actions** and configure the repository
-secret `APT_GPG_PRIVATE_KEY` with an ASCII-armored, passphrase-free OpenPGP
-signing private key, as in `debian-tegra`. Keep this key stable so installed
-clients continue to trust new publications. The workflow exports its public
-key and fingerprint alongside the repository. Signing credentials are used
-only after all kernel builds succeed.
-
-On the board, install the repository key and source:
+Extract the archive, open the extracted directory, and launch the TUI:
 
 ```sh
+./fpga-builder
+```
+
+- **macOS:** Start Docker Desktop before building images. Intel and Apple
+  Silicon binaries are available.
+- **Linux:** Binaries require glibc 2.39 or newer. Install the
+  [image build dependencies and target emulation](image-builder/README.md#updates-and-rebuilding)
+  before building an image. The builder also runs in a Linux guest under QEMU.
+- **Both:** The TUI needs `openssl` for password hashing and `ssh-keygen` for
+  SSH public keys. An internet connection is required to download sources
+  and Debian packages. Use an SD card of at least 8 GB.
+
+On macOS, install OpenSSL 3 with Homebrew if needed and put it on your PATH:
+
+```sh
+brew install openssl@3
+export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+```
+
+To install both command-line tools from source, use a current stable Rust
+toolchain:
+
+```sh
+git clone https://github.com/boondocklabs/fpga-linux.git
+cd fpga-linux
+cargo install --locked --path .
+fpga-builder
+```
+
+## Configure and build an image
+
+1. Press **Enter** on **Board** to choose a target.
+2. Set the hostname, username, and password. The username defaults to your
+   current local user. Optionally enable a separate root password.
+3. Press **Enter** on the SSH key field to select a `.pub` file from
+   `~/.ssh`. With a key configured, SSH uses key authentication; otherwise
+   it accepts the account password. Local console login uses the password.
+4. Choose gateware when applicable. DE0-Nano-SoC and DE10-Nano include a
+   default LiteX bundle and can use a local bundle directory. LiteX RV64
+   requires a [boot bundle for your SoC](boards/litex-riscv64/README.md).
+   Check the [DE25-Nano prerequisites](boards/de25-nano/README.md) before
+   building for Agilex 5.
+5. Tab to **Build** and press **Enter**. The progress screen shows build
+   stages, download progress, and logs. The output directory contains the
+   `.img.zst` image, checksums, and `build.log`.
+
+Use **Save profile** to choose a location and filename for a `.fpga-config`
+file, and **Load profile** to open one. Profiles contain password hashes
+and may include an SSH public key; keep them private. A custom gateware
+selection must be chosen again when loading a profile.
+
+Build from a saved profile without opening the configuration form:
+
+```sh
+./fpga-builder --build --output "$HOME/fpga-image-output" image.fpga-config
+```
+
+Choose a new output directory for each build. Downloaded sources and build
+artifacts are cached for reuse. On macOS, subsequent builds reuse the Docker
+builder image when its inputs match.
+
+The standalone image builder installed from source accepts the same profile:
+
+```sh
+fpga-sd-builder image.fpga-config "$HOME/fpga-image-output"
+```
+
+## Write the SD card
+
+On macOS, select **Write SD Card** in the TUI. Choose a built `.img` or
+`.img.zst`, select the detected card, and check its device path and capacity.
+Press **W** to confirm the overwrite. macOS may request your administrator
+password. The TUI shows write progress and reads the image back to verify
+its SHA-256. Compressed images need temporary space for the raw image.
+
+For Linux or manual flashing, follow the
+[SD card writing instructions](image-builder/README.md#write-an-sd-card).
+Writing an image replaces the card's contents.
+
+## First boot and SSH
+
+Insert the card, connect Ethernet, and power on the board using the boot
+setup listed in the target table. From a computer on the same LAN, connect
+with the username and hostname you chose:
+
+```sh
+ssh USER@HOSTNAME.local
+```
+
+You can also use the board's DHCP address. SSH host keys and the machine ID
+are generated on first boot. The configured user has passwordless `sudo`;
+SSH root login is disabled. The serial console uses 115200 baud, 8N1,
+without flow control.
+
+The root filesystem expands to fill the card on first boot. Check its size
+with `df -h /`; check expansion logs with
+`journalctl -u expand-rootfs.service`.
+
+## Kernel updates
+
+Prebuilt custom kernels are available through the signed APT repository.
+On the board, add the repository key and package source:
+
+```sh
+sudo apt update
+sudo apt install curl ca-certificates
 curl -fsSL https://boondocklabs.github.io/fpga-linux/archive-keyring.gpg |
   sudo tee /usr/share/keyrings/fpga-linux.gpg >/dev/null
 echo "deb [signed-by=/usr/share/keyrings/fpga-linux.gpg] https://boondocklabs.github.io/fpga-linux trixie main" |
@@ -104,80 +148,34 @@ echo "deb [signed-by=/usr/share/keyrings/fpga-linux.gpg] https://boondocklabs.gi
 sudo apt update
 ```
 
-The signing key fingerprint is `5638D1435A05AA4AE804FAADC2A64B6412E1EF9F`.
-The [public key](apt/archive-keyring.gpg) is also tracked in this repository.
+The public key fingerprint is
+`5638D1435A05AA4AE804FAADC2A64B6412E1EF9F`.
+The [public key](apt/archive-keyring.gpg) is also available in this repository.
 Verify the downloaded key against this fingerprint before trusting it.
-Find the current versioned package with `apt-cache search '^linux-image-6\.18\.'`.
-Choose the `-de10-nano-rust` suffix for DE0-Nano-SoC and DE10-Nano,
-`-parallella-rust-fpga` for Parallella, `-de25-nano-rust` for DE25-Nano
-(arm64), or `-litex-riscv64` for LiteX RV64.
-Install the corresponding `linux-headers-` package when compiling modules. Existing SD image boot hooks
-update Terasic and Parallella boot files. LiteX boot bundles need regeneration
-after an update.
 
-Pages serves the latest complete successful publication. Package artifacts
-are retained in Actions for 30 days. Exact kernel source archives, board
-settings, generated kernel configuration, and the builder source revision
-are published under `sources/` with checksums, alongside the matching
-out-of-tree modules. APT does not install those loose modules automatically.
-Shared source archives are stored once under `sources/upstream/`; each
-kernel family's `SOURCES.sha256` identifies its corresponding archives.
+Find available kernels with `apt-cache search '^linux-image-6\.18\.'` and
+install the package with the suffix for your board:
 
-To build just the kernel locally in the prepared Linux build environment:
+- `-de10-nano-rust` for DE0-Nano-SoC and DE10-Nano.
+- `-parallella-rust-fpga` for either Parallella variant.
+- `-de25-nano-rust` for DE25-Nano.
+- `-litex-riscv64` for LiteX RV64.
 
-```sh
-fpga-sd-builder --kernel-only parallella-z7020 /path/to/kernel-output
-```
+Install the corresponding `linux-headers-` package if you compile modules.
+Image boot hooks refresh Terasic and Parallella boot files after kernel
+updates. LiteX boot bundles need regeneration. The separate `dtbocfg` and
+LiteX DDR modules must match the running kernel; APT does not install those
+loose modules automatically.
 
-`FPGA_BUILD_JOBS` controls compiler parallelism. `FPGA_KERNEL_REVISION`
-overrides the Debian revision for kernel-only builds.
+## More information
 
-To build from an existing profile:
+- [Image builder and runtime FPGA loading guide](image-builder/README.md)
+- [DE25-Nano boot requirements](boards/de25-nano/README.md)
+- [LiteX RV64 boot bundles](boards/litex-riscv64/README.md)
+- [Maintainer guide](docs/MAINTAINING.md) for adding boards and managing builds
 
-```sh
-fpga-sd-builder image.fpga-config "$HOME/fpga-image-output"
-```
+## License
 
-Use `--base DIR` to override the embedded scripts for development. See the
-[image builder guide](image-builder/README.md) for flashing and boot details.
-
-## Write an SD card on macOS
-
-Tab to **Write SD Card** and choose a built `.img` or `.img.zst`. Select
-the card, check its device path and capacity, then press **W** to confirm
-the overwrite. macOS may prompt for your administrator password. The TUI
-shows progress while writing and while reading back the image to verify
-its SHA-256. Compressed images use temporary space for the full raw image.
-
-## Board definitions
-
-Each target has a `boards/<board-id>/board.toml` definition. Keep the
-board's kernel configuration fragments, U-Boot command or environment
-files, and default gateware in that directory. Paths in `[build]` are
-relative to the embedded bundle root. The executable embeds the board
-directories and generates the shell settings from the TOML at compile time.
-
-To add a board that uses an existing boot flow, copy a board directory,
-set its ID to the new directory name, and update its build settings and
-assets. Gateware source may live alongside the prebuilt files. Choose `socfpga-extlinux` for an SD card SPL/U-Boot or `qspi-uenv`
-for onboard U-Boot with FAT boot files, or `agilex5-qspi` for an Agilex 5
-QSPI SPL loading an SD-resident U-Boot FIT and ARM64 Linux. Give boards with different kernel
-configurations distinct kernel package and cache settings. A new boot flow
-requires an implementation in the shared builder.
-
-## Profiles
-
-Use **Save profile** to browse to a directory, then press Tab to edit the
-filename and Enter to save. Save appends `.fpga-config` when needed.
-**Load profile** shows directories and `.fpga-config` files. To load an older
-profile through the picker, rename it with the new extension. A custom gateware directory is a build
-selection and is not stored in the profile.
-
-Profiles contain password hashes and may contain SSH public keys. Generated
-profiles, images, logs, and build caches are excluded from Git. Keep those
-files private when sharing build output.
-
-## Licensing
-
-Original builder and TUI code uses [BSD-2-Clause](LICENSE). Bundled components
-retain their licenses. See [third-party notices and binary provenance](THIRD_PARTY.md).
+Original builder and TUI code uses [BSD-2-Clause](LICENSE). Bundled
+components retain their licenses; see the
+[third-party notices and binary provenance](THIRD_PARTY.md).
