@@ -1,7 +1,9 @@
+mod agilex5;
 mod assembly;
 mod kernel;
 pub(crate) mod litex;
 mod rootfs;
+mod source;
 
 use std::{
     env, fs,
@@ -141,13 +143,21 @@ impl<'a> Settings<'a> {
     fn sd_boot(&self) -> io::Result<bool> {
         match self.get("boot_flow")? {
             "socfpga-extlinux" => Ok(true),
-            "qspi-uenv" | "litex-bios" => Ok(false),
+            "qspi-uenv" | "litex-bios" | "agilex5-qspi" => Ok(false),
             flow => Err(io::Error::other(format!("Unknown boot flow {flow}"))),
         }
     }
 
     fn litex_boot(&self) -> bool {
         self.get("boot_flow").ok() == Some("litex-bios")
+    }
+
+    fn agilex5_boot(&self) -> bool {
+        self.get("boot_flow").ok() == Some("agilex5-qspi")
+    }
+
+    fn overlay_loader(&self) -> bool {
+        !self.litex_boot() && !self.agilex5_boot()
     }
 
     fn debian_arch(&self) -> &str {
@@ -261,6 +271,8 @@ fn build(base: &Path, output: &Path, profile: &Path) -> io::Result<()> {
             .arg(base)
             .arg(base.join("build/u-boot"))
             .arg(id))?;
+    } else if settings.agilex5_boot() {
+        agilex5::firmware(base, &settings, output)?;
     } else if settings.litex_boot() {
         println!("\n@@fpga\tactivity\tUse LiteX BIOS and supplied OpenSBI");
     } else {
@@ -273,7 +285,7 @@ fn build(base: &Path, output: &Path, profile: &Path) -> io::Result<()> {
     let headers = settings.kernel_package("headers")?;
     let required = [&kernel, &headers, &artifacts.join("SHA256SUMS")];
     if required.iter().any(|path| !nonempty(path))
-        || (!settings.litex_boot() && !nonempty(&artifacts.join("dtbocfg.ko")))
+        || (settings.overlay_loader() && !nonempty(&artifacts.join("dtbocfg.ko")))
         || (get("gateware_rbf").is_ok() && !nonempty(&artifacts.join("litex_ddr.ko")))
     {
         kernel::compile(base, &settings, &kernel, &headers)?;
@@ -289,7 +301,7 @@ fn build(base: &Path, output: &Path, profile: &Path) -> io::Result<()> {
     }
 
     stage(3, "FPGA loader");
-    if !settings.litex_boot() {
+    if settings.overlay_loader() {
         run(Command::new("bash")
             .arg("build-loader.sh")
             .arg(base)
@@ -335,9 +347,10 @@ fn build(base: &Path, output: &Path, profile: &Path) -> io::Result<()> {
         .arg(profile))?;
 
     stage(8, "Package build outputs");
+    let board_readme = format!("boards/{id}/README.md");
     fs::copy(
-        if settings.litex_boot() {
-            "boards/litex-riscv64/README.md"
+        if Path::new(&board_readme).is_file() {
+            &board_readme
         } else {
             "README.md"
         },
@@ -389,6 +402,7 @@ fn build(base: &Path, output: &Path, profile: &Path) -> io::Result<()> {
             "f2s-assets.sh",
             "image-profile.sh",
             "parallella-update-boot",
+            "agilex5-update-boot",
             "f2s-boot.c",
             "f2s256-dtb",
             "build.sh",
@@ -453,9 +467,10 @@ pub fn entry(args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<()> {
 /// Launch a build using the board definitions and build files bundled in this executable.
 pub fn cli(args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<()> {
     let mut args: Vec<PathBuf> = args.map(PathBuf::from).collect();
-    let usage = "Usage: fpga-sd-builder PROFILE OUTPUT_DIRECTORY\n       fpga-sd-builder --kernel-only BOARD OUTPUT_DIRECTORY";
+    let usage = "Usage: fpga-sd-builder PROFILE OUTPUT_DIRECTORY\n       fpga-sd-builder --kernel-only BOARD OUTPUT_DIRECTORY\n       fpga-sd-builder --firmware-only BOARD OUTPUT_DIRECTORY";
     match args.first().and_then(|arg| arg.to_str()) {
-        Some("--kernel-only") => {
+        Some("--kernel-only" | "--firmware-only") => {
+            let firmware = args[0] == Path::new("--firmware-only");
             let [_, board, output] = args.as_slice() else {
                 return Err(io::Error::new(io::ErrorKind::InvalidInput, usage));
             };
@@ -471,6 +486,9 @@ pub fn cli(args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<()> {
             let base = crate::bundle::cache_dir()?;
             crate::bundle::install_bundle(&base)?;
             let output = env::current_dir()?.join(output);
+            if firmware {
+                return build_firmware_only(&base, board, &output);
+            }
             return build_kernel_only(&base, board, &output);
         }
         Some("--internal-base") => {
@@ -508,6 +526,43 @@ pub fn cli(args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<()> {
         .arg(&profile)
         .arg(env::current_exe()?)
         .arg("--internal-base"))
+}
+
+fn build_firmware_only(base: &Path, board: &str, output: &Path) -> io::Result<()> {
+    let definition: toml::Table = toml::from_str(&fs::read_to_string(
+        base.join("boards").join(board).join("board.toml"),
+    )?)
+    .map_err(io::Error::other)?;
+    let settings = Settings::new(&definition)?;
+    if !settings.agilex5_boot() {
+        return Err(io::Error::other(
+            "Firmware-only builds currently require an Agilex 5 board",
+        ));
+    }
+    for dir in ["build", "downloads", "src"] {
+        fs::create_dir_all(base.join(dir))?;
+    }
+    let lock = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(base.join("build/.image-build.lock"))?;
+    lock.try_lock()
+        .map_err(|error| io::Error::other(format!("Cannot lock firmware build: {error}")))?;
+    fs::create_dir_all(output)?;
+    env::set_current_dir(base)?;
+    agilex5::firmware(base, &settings, output)?;
+    let sources = output.join("sources");
+    fs::create_dir_all(&sources)?;
+    for key in ["atf_archive", "uboot_archive"] {
+        let archive = settings.get(key)?;
+        fs::copy(base.join("downloads").join(archive), sources.join(archive))?;
+    }
+    fs::write(
+        output.join("board.toml"),
+        toml::to_string(&definition).map_err(io::Error::other)?,
+    )?;
+    Ok(())
 }
 
 fn build_kernel_only(base: &Path, board: &str, output: &Path) -> io::Result<()> {

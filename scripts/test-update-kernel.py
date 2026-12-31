@@ -57,6 +57,16 @@ class UpdateKernel(unittest.TestCase):
             self.assertIn('kernel_suffix = "-custom"', path.read_text())
         self.assertEqual(updater.plan(self.boards, feed)[1], "")
 
+    def test_vendor_kernel_remains_pinned(self):
+        vendor = self.board("de25-nano")
+        vendor.write_text(vendor.read_text().replace("6.18.99", "6.12.11") +
+                          'kernel_url = "https://example.invalid/vendor/commit.tar.gz"\n')
+        before = vendor.read_bytes()
+        pins, candidate = updater.plan(self.boards, {"releases": [release("6.18.100")]})
+        self.assertEqual(len(pins), 3)
+        updater.apply(pins, candidate, self.replacement)
+        self.assertEqual(vendor.read_bytes(), before)
+
     def test_no_downgrade_or_other_series(self):
         self.assertEqual(updater.plan(self.boards, {"releases": [release("6.18.98")]})[1], "")
         with self.assertRaises(ValueError):

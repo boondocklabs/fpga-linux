@@ -10,35 +10,25 @@ pub(super) fn compile(
     let version = get("kernel_version")?;
     let suffix = get("kernel_suffix")?;
     let revision = get("kernel_revision")?;
-    let source = base.join(format!("src/linux-{version}"));
+    let archive_name = settings
+        .get("kernel_archive")
+        .map(str::to_owned)
+        .unwrap_or_else(|_| format!("linux-{version}.tar.xz"));
+    let directory = settings
+        .get("kernel_source_dir")
+        .map(str::to_owned)
+        .unwrap_or_else(|_| format!("linux-{version}"));
+    let url = settings
+        .get("kernel_url")
+        .map(str::to_owned)
+        .unwrap_or_else(|_| {
+            format!("https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-{version}.tar.xz")
+        });
+    let source = source::unpack(base, &url, get("kernel_sha256")?, &archive_name, &directory)?;
     let output = base.join("build").join(get("kernel_build")?);
     let artifacts = base.join(get("kernel_output")?);
     fs::create_dir_all(&output)?;
     fs::create_dir_all(&artifacts)?;
-    let archive = base.join(format!("downloads/linux-{version}.tar.xz"));
-    if !nonempty(&archive) {
-        let partial = archive.with_extension("xz.partial");
-        println!("\n@@fpga\tdownload\tLinux {version} source");
-        run(Command::new("curl")
-            .args(["--progress-bar", "-fL", "--retry", "3"])
-            .arg(format!(
-                "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-{version}.tar.xz"
-            ))
-            .arg("-o")
-            .arg(&partial))?;
-        fs::rename(partial, &archive)?;
-        println!("\n@@fpga\tdownload-done");
-    }
-    let actual = capture(Command::new("sha256sum").arg(&archive))?;
-    if actual.split_whitespace().next() != Some(get("kernel_sha256")?) {
-        return Err(io::Error::other("Linux source checksum mismatch"));
-    }
-    if !source.is_dir() {
-        run(Command::new("tar")
-            .arg("-xf")
-            .arg(&archive)
-            .args(["-C", "src"]))?;
-    }
 
     let rustc = match env::var_os("RUSTC").filter(|value| !value.is_empty()) {
         Some(value) => value,
@@ -56,7 +46,9 @@ pub(super) fn compile(
                 "CROSS_COMPILE={}",
                 get("cross_compile").unwrap_or("arm-linux-gnueabihf-")
             ));
-        if settings.litex_boot() {
+        if let Ok(image) = get("kernel_image") {
+            cmd.arg(format!("KBUILD_IMAGE={image}"));
+        } else if settings.litex_boot() {
             cmd.arg("KBUILD_IMAGE=arch/riscv/boot/Image");
         }
         cmd
@@ -186,7 +178,7 @@ pub(super) fn compile(
         artifacts.join("rust_minimal.ko"),
     )?;
     let mut modules = vec!["rust_minimal.ko"];
-    if !settings.litex_boot() {
+    if settings.overlay_loader() {
         build_overlay_module(base, &artifacts, kbuild)?;
         modules.push("dtbocfg.ko");
     }

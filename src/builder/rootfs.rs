@@ -35,7 +35,24 @@ fn boot(root: &Path, base: &Path, settings: &Settings<'_>, stage_image: bool) ->
         ),
     )?;
     fs::create_dir_all(root.join("boot/firmware"))?;
-    let (name, source) = if settings.sd_boot()? {
+    let (name, source) = if settings.agilex5_boot() {
+        write(
+            root,
+            "boot/firmware/extlinux/extlinux.conf",
+            agilex5::extlinux(settings)?,
+        )?;
+        if stage_image {
+            install(
+                &base
+                    .join("build")
+                    .join(settings.get("uboot_build")?)
+                    .join("u-boot.itb"),
+                &root.join("boot/firmware/u-boot.itb"),
+                "644",
+            )?;
+        }
+        ("agilex5-update-boot", "agilex5-update-boot")
+    } else if settings.sd_boot()? {
         write(
             root,
             "boot/firmware/extlinux/extlinux.conf",
@@ -136,12 +153,13 @@ fn configure_cache(
         "e2fsprogs",
     ]))?;
     let mut packages = vec![(settings.kernel_package("image")?, "/tmp/fpga-kernel.deb")];
-    if !settings.litex_boot() {
+    if settings.overlay_loader() {
         packages.push((
             Path::new("output").join(format!(
-                "{}_{}_armhf.deb",
+                "{}_{}_{}.deb",
                 settings.get("loader_package")?,
-                settings.get("loader_version")?
+                settings.get("loader_version")?,
+                settings.debian_arch()
             )),
             "/tmp/fpga-loader.deb",
         ));

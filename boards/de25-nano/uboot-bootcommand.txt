@@ -1,0 +1,1 @@
+setenv kernel_addr_r 0x82000000; setenv fdt_addr_r 0x88000000; setenv ramdisk_addr_r 0x90000000; mmc dev 0; mmc rescan; sysboot mmc 0:1 any ${scriptaddr} /extlinux/extlinux.conf

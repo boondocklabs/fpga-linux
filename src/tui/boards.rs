@@ -12,6 +12,10 @@ pub(super) struct Board {
 }
 
 impl Board {
+    pub(super) fn agilex5_boot(&self) -> bool {
+        self.build.get("boot_flow").and_then(toml::Value::as_str) == Some("agilex5-qspi")
+    }
+
     pub(super) fn litex_boot(&self) -> bool {
         self.build.get("boot_flow").and_then(toml::Value::as_str) == Some("litex-bios")
     }

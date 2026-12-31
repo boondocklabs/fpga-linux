@@ -153,6 +153,9 @@ impl Form {
                     || "Select LiteX boot bundle".into(),
                     |path| path.display().to_string(),
                 ),
+                6 if BOARDS[self.board].agilex5_boot() => {
+                    "QSPI HPS design required · see board guide".into()
+                }
                 6 if !BOARDS[self.board].bundled_gateware => "Use runtime FPGA loader".into(),
                 6 => self.gateware.as_ref().map_or_else(
                     || "Bundled 100 MHz LiteX".into(),

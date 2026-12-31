@@ -21,6 +21,18 @@ docker run --rm --init \
     --env FPGA_BUILD_JOBS="${FPGA_BUILD_JOBS:-2}" \
     --env FPGA_KERNEL_REVISION \
     fpga-kernel-builder fpga-sd-builder --kernel-only "$board" /result
+if python3 - "$checkout/boards/$board/board.toml" <<'PY'
+import sys, tomllib
+with open(sys.argv[1], 'rb') as stream:
+    board = tomllib.load(stream)
+sys.exit(0 if board['build']['boot_flow'] == 'agilex5-qspi' else 1)
+PY
+then
+    docker run --rm --init \
+        --mount "type=bind,source=$output,target=/result" \
+        --env FPGA_BUILD_JOBS="${FPGA_BUILD_JOBS:-2}" \
+        fpga-kernel-builder fpga-sd-builder --firmware-only "$board" /result/firmware
+fi
 git -C "$checkout" archive --format=tar.gz HEAD > "$output/sources/fpga-linux-source.tar.gz"
 git -C "$checkout" rev-parse HEAD > "$output/source-commit"
 (cd "$output" && sha256sum *.deb > PACKAGES.sha256)

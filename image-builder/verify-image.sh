@@ -24,7 +24,7 @@ partitions = [(16384, 524288, 'c'), (540672, 7847936, '83')]
 if sys.argv[5] == 'socfpga-extlinux':
     partitions.append((2048, 8192, 'a2'))
 assert [(p['start'], p['size'], p['type']) for p in table['partitions']] == partitions
-if sys.argv[5] in ('qspi-uenv', 'litex-bios'):
+if sys.argv[5] in ('qspi-uenv', 'litex-bios', 'agilex5-qspi'):
     print('PASS: FAT and ext4 MBR layout')
     sys.exit(0)
 with image.open('rb') as f:
@@ -95,7 +95,34 @@ else
 fi
 console=$board_serial_console
 grep -qx 'CONFIG_SAMPLE_RUST_MINIMAL=m' "$mnt/boot/config-$kernel_release"
-if [[ $board_boot_flow == litex-bios ]]; then
+if [[ $board_boot_flow == agilex5-qspi ]]; then
+    boot="$mnt/boot/firmware"
+    test "$(chroot "$mnt" dpkg --print-architecture)" = arm64
+    for config in $board_kernel_required; do
+        grep -qx "CONFIG_$config=y" "$mnt/boot/config-$kernel_release"
+    done
+    chroot "$mnt" modinfo -k "$kernel_release" -F vermagic rust_minimal | grep -F "$kernel_release "
+    cmp "$mnt/boot/vmlinuz-$kernel_release" "$boot/Image"
+    python3 - "$boot/Image" <<'PY'
+import sys
+with open(sys.argv[1], 'rb') as stream:
+    header = stream.read(64)
+assert header[56:60] == b'ARM\x64', 'U-Boot booti needs an uncompressed ARM64 Image'
+PY
+    cmp "$mnt/boot/initrd.img-$kernel_release" "$boot/initrd.img"
+    dtb=$(find "$mnt/usr/lib/linux-image-$kernel_release" -name "$board_dtb_source" -print -quit)
+    test -n "$dtb"
+    cmp "$dtb" "$boot/$board_dtb_source"
+    test "$(fdtget "$boot/$board_dtb_source" / model)" = "$board_dt_model"
+    fdtget "$boot/$board_dtb_source" / compatible | grep -Fwq "$board_dt_compatible"
+    cmp "$base/build/$board_uboot_build/u-boot.itb" "$boot/u-boot.itb"
+    chroot "$mnt" mkimage -l /boot/firmware/u-boot.itb
+    grep -Fxq '  LINUX /Image' "$boot/extlinux/extlinux.conf"
+    grep -Fxq "  FDT /$board_dtb_source" "$boot/extlinux/extlinux.conf"
+    grep -Fq 'root=PARTUUID=d3100001-02' "$boot/extlinux/extlinux.conf"
+    test ! -e "$mnt/usr/local/sbin/fpga-load"
+    echo 'PASS: Agilex 5 ARM64 kernel, Rust module, U-Boot FIT, DTB, and extlinux boot files'
+elif [[ $board_boot_flow == litex-bios ]]; then
     boot="$mnt/boot/firmware"
     test "$(chroot "$mnt" dpkg --print-architecture)" = riscv64
     for config in $board_kernel_required; do

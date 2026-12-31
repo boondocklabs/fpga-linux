@@ -135,7 +135,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
       - name: Check shell syntax
         run: for script in scripts/*.sh; do bash -n "$script"; done
-      - name: Compile kernels, headers, and matching modules
+      - name: Compile kernels, headers, matching modules, and board firmware
         env:
           BOARD: ${{ matrix.board }}
           FPGA_BUILD_JOBS: "2"

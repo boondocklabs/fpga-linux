@@ -8,13 +8,13 @@ artifacts=$(realpath "$1")
 repo=$(realpath -m "$2")
 : "${APT_SIGNING_KEY:?Set APT_SIGNING_KEY to the imported signing key fingerprint}"
 test ! -e "$repo" || { echo "Repository output must be a new directory" >&2; exit 1; }
-mkdir -p "$repo/pool/main" "$repo/sources"
+mkdir -p "$repo/pool/main" "$repo/sources/upstream"
 for manifest in "$artifacts"/*/PACKAGES.sha256; do
     (cd "$(dirname "$manifest")" && sha256sum --check PACKAGES.sha256)
 done
 for package in "$artifacts"/*/*.deb; do
     arch=$(dpkg-deb --field "$package" Architecture)
-    case "$arch" in armhf|riscv64) ;; *) echo "Unexpected architecture $arch" >&2; exit 1 ;; esac
+    case "$arch" in armhf|arm64|riscv64) ;; *) echo "Unexpected architecture $arch" >&2; exit 1 ;; esac
     name=$(basename "$package")
     if [[ -f "$repo/pool/main/$name" ]]; then
         cmp "$package" "$repo/pool/main/$name"
@@ -26,7 +26,18 @@ for artifact in "$artifacts"/*; do
     test -d "$artifact" || continue
     family=$(basename "$artifact")
     mkdir "$repo/sources/$family"
-    cp -R "$artifact/sources" "$repo/sources/$family/"
+    # Several board families use the same large kernel archive. Store one copy
+    # so adding ARM64 stays within the Pages site size limit.
+    for source in "$artifact/sources/"*; do
+        name=$(basename "$source")
+        destination="$repo/sources/upstream/$name"
+        if [[ -f "$destination" ]]; then
+            cmp "$source" "$destination"
+        else
+            cp "$source" "$destination"
+        fi
+        (cd "$repo" && sha256sum "sources/upstream/$name")
+    done > "$repo/sources/$family/SOURCES.sha256"
     cp "$artifact"/{board.toml,kernel.config,source-commit} "$repo/sources/$family/"
     for module in dtbocfg litex_ddr; do
         if [[ -f "$artifact/$module.ko" ]]; then
@@ -35,7 +46,7 @@ for artifact in "$artifacts"/*; do
     done
 done
 cd "$repo"
-for arch in armhf riscv64; do
+for arch in armhf arm64 riscv64; do
     index="dists/trixie/main/binary-$arch"
     mkdir -p "$index/by-hash/SHA256"
     dpkg-scanpackages --arch "$arch" --multiversion pool/main /dev/null > "$index/Packages"
@@ -50,7 +61,7 @@ apt-ftparchive \
     -o APT::FTPArchive::Release::Label=fpga-linux \
     -o APT::FTPArchive::Release::Suite=trixie \
     -o APT::FTPArchive::Release::Codename=trixie \
-    -o APT::FTPArchive::Release::Architectures="armhf riscv64" \
+    -o APT::FTPArchive::Release::Architectures="armhf arm64 riscv64" \
     -o APT::FTPArchive::Release::Components=main \
     -o APT::FTPArchive::Release::Acquire-By-Hash=yes \
     release dists/trixie > dists/trixie/Release
@@ -67,7 +78,7 @@ cat > index.html <<'EOF'
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><title>FPGA Linux APT repository</title>
 <h1>FPGA Linux APT repository</h1>
-<p>Custom Debian 13 kernels for Cyclone V SoC, Parallella, and LiteX RV64.</p>
+<p>Custom Debian 13 kernels for Cyclone V SoC, Agilex 5 DE25-Nano, Parallella, and LiteX RV64.</p>
 <p><a href="archive-keyring.gpg">Signing key</a> ·
 <a href="signing-key-fingerprint.txt">Key fingerprint</a> ·
 <a href="SHA256SUMS">Checksums and source files</a> ·

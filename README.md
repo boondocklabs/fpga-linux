@@ -1,6 +1,6 @@
 # FPGA Linux image builder
 
-Build Debian 13 SD images for the Terasic DE0-Nano-SoC and DE10-Nano and the
+Build Debian 13 SD images for the Terasic DE0-Nano-SoC, DE10-Nano, and DE25-Nano, and the
 Adapteva Parallella Zynq-7010 and Zynq-7020. The executable embeds the Linux
 build scripts, Docker recipe, and default Terasic gateware. Run it from any
 directory with no FPGA boards checkout.
@@ -29,6 +29,9 @@ or browse for a local bundle. Use Right to open a directory and Enter to
 select it. Parallella
 uses the runtime FPGA loader.
 
+For the ARM64 Agilex 5 target, see the [DE25-Nano board guide](boards/de25-nano/README.md)
+for the required QSPI HPS firmware and boot flow.
+
 For Linux-capable LiteX RV64 softcores, select **LiteX RISC-V (RV64)** and
 provide the [LiteX boot bundle](boards/litex-riscv64/README.md) for your gateware.
 
@@ -51,12 +54,14 @@ The [kernel workflow](.github/workflows/kernels.yml) builds on pushes to
 a newer upstream **6.18 LTS** release, without changing Debian userspace
 or switching kernel series. It groups matching board kernel
 definitions, then builds Linux image and header packages for Cyclone V SoC,
-Parallella, and LiteX RV64. Each run adds a `+ciRUN.ATTEMPT` Debian revision.
+Agilex 5 DE25-Nano, Parallella, and LiteX RV64. Each run adds a `+ciRUN.ATTEMPT` Debian revision.
 Pull requests upload build artifacts. Successful `main` builds sign and deploy
 the complete package set to GitHub Pages.
 
 The scheduled run pins the upstream version and tarball SHA-256, then builds
-all three kernel families, including the matching Terasic LiteX DDR module.
+all kernel families, including the matching Terasic LiteX DDR module.
+The DE25-Nano vendor kernel keeps its own version and checksum pins; the
+scheduled upstream updater leaves those pins unchanged.
 It advances `main` only after the builds and repository signing succeed,
 then deploys the tested packages. A failed check leaves the old pin in place.
 Use manual dispatch's `check` mode to preview a candidate without building,
@@ -83,8 +88,9 @@ The signing key fingerprint is `5638D1435A05AA4AE804FAADC2A64B6412E1EF9F`.
 The [public key](apt/archive-keyring.gpg) is also tracked in this repository.
 Verify the downloaded key against this fingerprint before trusting it.
 Find the current versioned package with `apt-cache search '^linux-image-6\.18\.'`.
-Choose the `-de10-nano-rust` suffix for both Terasic boards,
-`-parallella-rust-fpga` for Parallella, or `-litex-riscv64` for LiteX RV64.
+Choose the `-de10-nano-rust` suffix for DE0-Nano-SoC and DE10-Nano,
+`-parallella-rust-fpga` for Parallella, `-de25-nano-rust` for DE25-Nano
+(arm64), or `-litex-riscv64` for LiteX RV64.
 Install the corresponding `linux-headers-` package when compiling modules. Existing SD image boot hooks
 update Terasic and Parallella boot files. LiteX boot bundles need regeneration
 after an update.
@@ -94,6 +100,8 @@ are retained in Actions for 30 days. Exact kernel source archives, board
 settings, generated kernel configuration, and the builder source revision
 are published under `sources/` with checksums, alongside the matching
 out-of-tree modules. APT does not install those loose modules automatically.
+Shared source archives are stored once under `sources/upstream/`; each
+kernel family's `SOURCES.sha256` identifies its corresponding archives.
 
 To build just the kernel locally in the prepared Linux build environment:
 
@@ -132,7 +140,8 @@ directories and generates the shell settings from the TOML at compile time.
 To add a board that uses an existing boot flow, copy a board directory,
 set its ID to the new directory name, and update its build settings and
 assets. Gateware source may live alongside the prebuilt files. Choose `socfpga-extlinux` for an SD card SPL/U-Boot or `qspi-uenv`
-for onboard U-Boot with FAT boot files. Give boards with different kernel
+for onboard U-Boot with FAT boot files, or `agilex5-qspi` for an Agilex 5
+QSPI SPL loading an SD-resident U-Boot FIT and ARM64 Linux. Give boards with different kernel
 configurations distinct kernel package and cache settings. A new boot flow
 requires an implementation in the shared builder.
 

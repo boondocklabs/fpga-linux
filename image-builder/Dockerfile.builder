@@ -4,11 +4,12 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates gcc-arm-linux-gnueabihf libc6-dev-armhf-cross \
+    gcc-aarch64-linux-gnu libc6-dev-arm64-cross \
     gcc-riscv64-linux-gnu libc6-dev-riscv64-cross \
     mmdebstrap arch-test qemu-user qemu-user-binfmt binfmt-support \
     mtools u-boot-tools device-tree-compiler dosfstools e2fsprogs fdisk \
     bison flex bc libssl-dev libgnutls28-dev libelf-dev python3-dev \
-    python3-setuptools python3-pyelftools swig zstd rsync cpio dpkg-dev debhelper \
+    python3-setuptools python3-pyelftools python3-packaging swig zstd rsync cpio dpkg-dev debhelper \
     clang-19 llvm-19 lld-19 bindgen kmod openssl openssh-client curl git \
     systemd util-linux make gcc g++ pkg-config xz-utils patch
 

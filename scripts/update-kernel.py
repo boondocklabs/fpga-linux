@@ -49,13 +49,17 @@ def plan(boards, feed):
     for path in sorted(boards.glob("*/board.toml")):
         text = path.read_text()
         build = tomllib.loads(text)["build"]
+        # Vendor trees have their own commits, versions and archive checksums.
+        # Replacing those pins with a kernel.org release would break the build.
+        if "kernel_url" in build:
+            continue
         version, digest = build["kernel_version"], build["kernel_sha256"]
         patch_number(version)
         if not SHA256.fullmatch(digest):
             raise ValueError(f"{path}: invalid kernel checksum")
         pins.append((path, text, version, digest))
     if not pins or len({(version, digest) for _, _, version, digest in pins}) != 1:
-        raise ValueError("all board configurations must agree on the 6.18 LTS pin")
+        raise ValueError("all upstream board configurations must agree on the 6.18 LTS pin")
     latest = latest_version(feed)
     current = pins[0][2]
     return pins, latest if patch_number(latest) > patch_number(current) else ""

@@ -1,7 +1,9 @@
 # Debian 13 SD image builder
 
-This builder creates headless Debian 13 (trixie) armhf SD images for the
+This builder creates headless Debian 13 (trixie) SD images for the
 Terasic DE0-Nano-SoC and DE10-Nano, and the Adapteva Parallella with Zynq-7010 or Zynq-7020.
+The DE25-Nano Agilex 5 target uses ARM64; see its embedded
+[board guide](https://github.com/boondocklabs/fpga-linux/blob/main/boards/de25-nano/README.md) for the QSPI firmware prerequisite.
 The Rust builder runs on Debian, including inside a QEMU guest. macOS uses
 Docker Desktop to launch the same builder.
 Use an SD card of at least 8 GB.
@@ -198,10 +200,10 @@ is mounted. Keep all three boot files from the same kernel build together.
 Host dependencies on Debian amd64:
 
 ```sh
-sudo apt-get install gcc-arm-linux-gnueabihf mmdebstrap arch-test uidmap mtools qemu-user-static qemu-user-binfmt \
+sudo apt-get install gcc-arm-linux-gnueabihf gcc-aarch64-linux-gnu libc6-dev-arm64-cross mmdebstrap arch-test uidmap mtools qemu-user-static qemu-user-binfmt \
   u-boot-tools device-tree-compiler dosfstools e2fsprogs fdisk bison flex bc \
   libssl-dev libgnutls28-dev libelf-dev libc6-dev-armhf-cross python3-dev python3-setuptools \
-  python3-pyelftools swig zstd rsync cpio dpkg-dev debhelper \
+  python3-pyelftools python3-packaging swig zstd rsync cpio dpkg-dev debhelper \
   clang-19 llvm-19 lld-19 bindgen kmod openssl openssh-client curl git \
   util-linux make gcc g++ pkg-config xz-utils
 ```
