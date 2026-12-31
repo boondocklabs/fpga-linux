@@ -8,7 +8,11 @@ fn write(root: &Path, name: &str, data: impl AsRef<[u8]>) -> io::Result<()> {
 
 fn chroot(root: &Path) -> Command {
     let mut command = Command::new("chroot");
-    command.arg(root).env("DEBIAN_FRONTEND", "noninteractive");
+    command
+        .arg(root)
+        .env("DEBIAN_FRONTEND", "noninteractive")
+        // Host build scratch directories may not exist in the target image.
+        .env("TMPDIR", "/tmp");
     command
 }
 

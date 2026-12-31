@@ -21,8 +21,12 @@ if [[ -s "/checkout/$artifacts/SHA256SUMS" && ! -s "/work/$artifacts/SHA256SUMS"
 fi
 
 arch=${board_debian_arch:-armhf}
-emulator=qemu-arm
-if [[ $arch == riscv64 ]]; then emulator=qemu-riscv64; fi
+case "$arch" in
+    armhf) emulator=qemu-arm ;;
+    arm64) emulator=qemu-aarch64 ;;
+    riscv64) emulator=qemu-riscv64 ;;
+    *) echo "Unsupported userspace architecture: $arch" >&2; exit 1 ;;
+esac
 if ! arch-test "$arch" >/dev/null; then
     if ! mountpoint -q /proc/sys/fs/binfmt_misc; then
         mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
